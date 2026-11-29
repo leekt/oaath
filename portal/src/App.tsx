@@ -15,6 +15,7 @@ import {
   type DecisionRequest,
   type GrantDetail,
   type OperationDetail,
+  type PendingRequest,
   type PortalAccount,
   PortalApiError,
   type PortalTransaction,
@@ -27,7 +28,16 @@ import { GrantReview } from "./GrantReview.js";
 import { Join } from "./Join.js";
 import { LinkApproval, LinkRequest, ManageAccounts } from "./Links.js";
 import { OperationReview } from "./OperationReview.js";
-import { AskOwner, RequestPage } from "./Requests.js";
+import {
+  AskOwner,
+  clearPendingRequestHint,
+  hasPendingRequestHint,
+  markPendingRequestSent,
+  RequestPage,
+  RequestSent,
+  recoverApprovalRequest,
+  submitApprovalRequest,
+} from "./Requests.js";
 import { Button as SchematicAction } from "./schematic/components";
 import { signInPasskey, signInWallet } from "./session.js";
 import { CancelButton, Frame, message, Notice, SignerStep } from "./shared.js";
@@ -62,6 +72,13 @@ type Step =
       readonly name: "ask";
       readonly signer: RememberedSigner;
       readonly account: PortalAccount;
+      readonly bound?: true;
+    }
+  /** The relay recorded `request_approval`; hold the live link/QR until the member returns. */
+  | {
+      readonly name: "requested";
+      readonly redirect: string;
+      readonly status: PendingRequest["status"];
       readonly bound?: true;
     }
   /** The login's signer cannot sign this here, e.g. a passkey on another device. */
@@ -185,18 +202,47 @@ function Authorize({ transactionId }: { transactionId: string }) {
   const [step, setStep] = useState<Step>({ name: "signer" });
 
   useEffect(() => {
+    let active = true;
     portalApi.transaction(transactionId).then(
-      (loaded) => {
+      async (loaded) => {
+        if (!active) return;
+        const initial = boundStep(loaded) ?? { name: "signer" };
+        if (hasPendingRequestHint(transactionId)) {
+          const recovered = await recoverApprovalRequest({
+            transactionId,
+            redirectOrigin: loaded.redirect_origin,
+          });
+          if (!active) return;
+          if (recovered) {
+            setTransaction(loaded);
+            setStep({
+              name: "requested",
+              redirect: recovered.redirect,
+              status: recovered.status,
+              ...("bound" in initial && initial.bound ? { bound: true } : {}),
+            });
+            return;
+          }
+          setFailure(
+            "This approval request was sent, but its status couldn't be read. Reload to check it again.",
+          );
+          return;
+        }
         setTransaction(loaded);
-        setStep(boundStep(loaded) ?? { name: "signer" });
+        setStep(initial);
       },
-      (error: unknown) =>
+      (error: unknown) => {
+        if (!active) return;
         setFailure(
           error instanceof PortalApiError && error.status === 404
             ? "This sign-in request has expired or was already used."
             : message(error),
-        ),
+        );
+      },
     );
+    return () => {
+      active = false;
+    };
   }, [transactionId]);
 
   async function decide(decision: DecisionRequest) {
@@ -225,12 +271,21 @@ function Authorize({ transactionId }: { transactionId: string }) {
   // The dapp's redirect then carries error=access_denied.
   const cancel = () => decide({ outcome: "cancelled" });
 
-  function ask(signer: RememberedSigner, account: PortalAccount) {
+  async function ask(signer: RememberedSigner, account: PortalAccount, bound?: true) {
+    if (!transaction) return;
     rememberSigner({ ...signer, lastUsedAt: Date.now() });
-    return decide({
-      outcome: "request_approval",
-      signer_id: signer.signer_id,
-      account_id: account.account_id,
+    const accepted = await submitApprovalRequest({
+      transactionId,
+      redirectOrigin: transaction.redirect_origin,
+      signerId: signer.signer_id,
+      accountId: account.account_id,
+    });
+    markPendingRequestSent(transactionId);
+    setStep({
+      name: "requested",
+      redirect: accepted.redirect,
+      status: accepted.status,
+      ...(bound ? { bound: true } : {}),
     });
   }
 
@@ -239,7 +294,13 @@ function Authorize({ transactionId }: { transactionId: string }) {
     if (signer.profile.kind === "ecdsa")
       await signInWallet(signer.signer_id, signer.profile.address, null, signer.rdns);
     else await signInPasskey(signer.signer_id, signer);
-    await ask(signer, account);
+    await ask(signer, account, true);
+  }
+
+  function returnToApp(redirect: string) {
+    clearPendingRequestHint(transactionId);
+    setStep({ name: "returning" });
+    location.assign(redirect);
   }
 
   if (failure)
@@ -266,7 +327,11 @@ function Authorize({ transactionId }: { transactionId: string }) {
     (detail): detail is TransactionDetail => detail.type === "oaath_transaction",
   );
   const bound = "bound" in step && step.bound === true;
-  if (transaction.expires_at * 1000 <= Date.now())
+  if (
+    step.name !== "requested" &&
+    step.name !== "returning" &&
+    transaction.expires_at * 1000 <= Date.now()
+  )
     return (
       <Frame>
         <Notice title="This sign-in request has expired">
@@ -287,7 +352,13 @@ function Authorize({ transactionId }: { transactionId: string }) {
             <li aria-current={step.name === "signer" ? "step" : undefined}>Sign-in method</li>
             <li aria-current={step.name === "account" ? "step" : undefined}>Account</li>
             {(grant || operation || sendable) && (
-              <li aria-current={step.name === "review" || step.name === "ask" ? "step" : undefined}>
+              <li
+                aria-current={
+                  step.name === "review" || step.name === "ask" || step.name === "requested"
+                    ? "step"
+                    : undefined
+                }
+              >
                 Review
               </li>
             )}
@@ -354,6 +425,13 @@ function Authorize({ transactionId }: { transactionId: string }) {
             step.bound ? signInAndAsk(step.signer, step.account) : ask(step.signer, step.account)
           }
           onCancel={cancel}
+        />
+      )}
+      {step.name === "requested" && (
+        <RequestSent
+          transaction={transaction}
+          status={step.status}
+          onReturn={() => returnToApp(step.redirect)}
         />
       )}
       {step.name === "unavailable" && (
