@@ -42,6 +42,12 @@ export const SELECTORS: Readonly<Record<string, string>> = {
 export const CHAINS: Readonly<Record<number, string>> = {
   1: "Ethereum",
   10: "OP Mainnet",
+  143: "Monad",
+  480: "World Chain",
+  4217: "Tempo Mainnet",
+  4326: "MegaETH",
+  4663: "Robinhood Chain",
+  5042: "Arc",
   8453: "Base",
   42161: "Arbitrum One",
   11155111: "Sepolia",

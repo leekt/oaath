@@ -199,6 +199,7 @@ export function LinkRequest({
 /** `/link/{id}`: the owner reviews and signs; the requester sees the status. */
 export function LinkApproval({ linkId }: { linkId: string }) {
   const [handoff] = useState(() => membershipContext(location.hash));
+  const appHost = handoff ? new URL(handoff.origin).host : null;
   const [signer, setSigner] = useState<RememberedSigner | null>(null);
   const [link, setLink] = useState<PortalLink | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -210,7 +211,7 @@ export function LinkApproval({ linkId }: { linkId: string }) {
       (value) => {
         if (handoff && !matchingMembership(handoff, value)) {
           setFailure(
-            "This request is for a different account. Return to Keyline and ask for a new invite.",
+            `This request is for a different account. Return to ${appHost} and ask for a new invite.`,
           );
           return;
         }
@@ -223,7 +224,7 @@ export function LinkApproval({ linkId }: { linkId: string }) {
             : linkMessage(error),
         ),
     );
-  }, [linkId, signer, handoff]);
+  }, [appHost, linkId, signer, handoff]);
 
   const changeSigner = () => {
     portalApi.signOut().catch(() => {});
@@ -236,7 +237,7 @@ export function LinkApproval({ linkId }: { linkId: string }) {
     return (
       <Frame>
         <Notice title="This approval link is incomplete">
-          Return to Keyline and open the approval link again.
+          Return to the app you came from and open the approval link again.
         </Notice>
       </Frame>
     );
@@ -288,11 +289,11 @@ export function LinkApproval({ linkId }: { linkId: string }) {
               try {
                 returnMembership(handoff, link);
               } catch {
-                setFailure("The Keyline window is closed. Return to your Keyline invite.");
+                setFailure(`The ${appHost} window is closed. Return to your invite.`);
               }
             }}
           >
-            Return to Keyline
+            Return to {appHost}
           </SchematicAction>
         </section>
       )}

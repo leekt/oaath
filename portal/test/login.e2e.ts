@@ -3054,7 +3054,7 @@ describe("importing an existing account through the portal's chain-read proxy", 
     await approval.waitForSelector("#operation-heading");
     const shown = await approval.$eval("main", (node) => (node as HTMLElement).innerText);
     expect(shown).toContain(target);
-    expect(shown).not.toContain("Deployed by this transaction");
+    expect(shown).not.toContain("Deployed by this operation");
     await Promise.all([
       approval.waitForNavigation(),
       click(approval, "::-p-text(Approve and sign)"),
@@ -3193,7 +3193,10 @@ describe("an owner operation approved by the account root and submitted by the d
     expect(review).toContain(target);
     expect(review).toContain("0.000000000000001 ETH");
     expect(review).toContain("Arbitrum Sepolia");
-    expect(review).toContain("Deployed by this transaction");
+    expect(review).toContain("Review account operation");
+    expect(review).toContain("Deployed by this operation");
+    expect(review).toContain("UserOperation hash");
+    expect(review).not.toContain("Transaction hash");
     expect(review).toContain("Your account");
     expect(
       await popup.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),

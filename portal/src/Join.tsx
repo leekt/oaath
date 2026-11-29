@@ -5,7 +5,7 @@ import { Button } from "./schematic/components";
 import { Frame, message, Notice, SignerStep } from "./shared.js";
 import type { RememberedSigner } from "./signers.js";
 
-/** Keyline supplies the account; the recipient proves their signer here. */
+/** The invitation supplies the account. The recipient proves their signer here. */
 export function Join() {
   const [context] = useState(() => membershipContext(location.hash));
   const [signer, setSigner] = useState<RememberedSigner | null>(null);
@@ -40,10 +40,11 @@ export function Join() {
     return (
       <Frame>
         <Notice title="This invite is incomplete">
-          Return to Keyline and open the invite again.
+          Return to the app you came from and open the invite again.
         </Notice>
       </Frame>
     );
+  const appHost = new URL(context.origin).host;
   return (
     <Frame>
       <header className="client">
@@ -57,7 +58,7 @@ export function Join() {
           <dt>Your name</dt>
           <dd>{context.label}</dd>
           <dt>Return to</dt>
-          <dd>{new URL(context.origin).host}</dd>
+          <dd>{appHost}</dd>
         </dl>
       </header>
       {!signer ? (
@@ -73,7 +74,7 @@ export function Join() {
             The owner approves membership in OAAth. This step cannot move funds.
           </p>
           <Button variant="primary" disabled={busy} onClick={() => void continueToApp()}>
-            {busy ? "Creating request…" : "Continue to Keyline"}
+            {busy ? "Creating request…" : `Continue to ${appHost}`}
           </Button>
         </section>
       )}

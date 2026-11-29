@@ -1284,10 +1284,26 @@ describe("portal in Chrome", () => {
     await page.close();
   });
 
-  it("blocks a Keyline handoff for a different account before offering approval", async () => {
+  it("shows the invite app on the handoff screen", async () => {
     const page = await openPortal([GRANT_SIGNER]);
     const hash = new URLSearchParams({
-      return_origin: "https://keyline.taek.tech",
+      return_origin: "https://invite.example",
+      state: "a".repeat(43),
+      account: ROOT_ACCOUNT.address,
+      label: "Recipient",
+    });
+    await page.goto(`${origin}/join#${hash}`);
+    await page.locator("#wallet-method").click();
+    await clickText(page, "Test Wallet");
+    await page.waitForSelector("button::-p-text(Continue to invite.example)");
+    await capture(page, "invite-app");
+    await page.close();
+  });
+
+  it("names the invite app while blocking a handoff for a different account", async () => {
+    const page = await openPortal([GRANT_SIGNER]);
+    const hash = new URLSearchParams({
+      return_origin: "https://invite.example",
       state: "a".repeat(43),
       account: `0x${"22".repeat(20)}`,
       label: "Recipient",
@@ -1295,7 +1311,7 @@ describe("portal in Chrome", () => {
     await page.goto(`${origin}/link/link-tampered#${hash}`);
     await page.locator("#wallet-method").click();
     await clickText(page, "Test Wallet");
-    await page.waitForSelector("::-p-text(This request is for a different account)");
+    await page.waitForSelector("::-p-text(Return to invite.example and ask for a new invite)");
     expect(await page.$("::-p-text(Approve and sign)")).toBeNull();
     expect(await walletMethods(page)).not.toContain("eth_signTypedData_v4");
     await page.close();
