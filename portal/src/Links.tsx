@@ -776,11 +776,12 @@ export function ManageAccounts() {
     <Frame variant={signer ? "workspace" : "auth"}>
       {!signer && (
         <header className="client">
-          <p className="context-title">Your accounts, in one place.</p>
+          <h1 className="context-title">Manage your accounts</h1>
           <p className="quiet">Manage members, review app requests and set the access you share.</p>
+          <a href="/">Back to OAAth</a>
         </header>
       )}
-      {!signer && <SignerStep onChosen={setSigner} />}
+      {!signer && <SignerStep headingLevel={2} onChosen={setSigner} />}
       {signer && !chosen && (
         <section aria-labelledby="owned-heading">
           <h1 id="owned-heading">Accounts you own</h1>

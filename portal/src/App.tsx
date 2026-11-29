@@ -10,7 +10,7 @@
  * @author taek <leekt216@gmail.com>
  */
 import { ArrowRight, Fingerprint, KeyRound, ShieldCheck } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   type DecisionRequest,
   type GrantDetail,
@@ -120,13 +120,20 @@ export function App() {
   const transactionId = transactionIdFromRequestUri(params.get("request_uri"));
   if (!transactionId || !params.get("client_id"))
     return (
-      <Frame>
-        <Notice title="This sign-in link is incomplete">
-          Return to the app you came from and start again.
-        </Notice>
-      </Frame>
+      <AuthorizationNotice title="This sign-in link is incomplete">
+        Return to the app you came from and start again.
+      </AuthorizationNotice>
     );
   return <Authorize transactionId={transactionId} />;
+}
+
+function AuthorizationNotice({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Frame>
+      <Notice title={title}>{children}</Notice>
+      <a href="/">Back to OAAth</a>
+    </Frame>
+  );
 }
 
 function Landing() {
@@ -304,11 +311,7 @@ function Authorize({ transactionId }: { transactionId: string }) {
   }
 
   if (failure)
-    return (
-      <Frame>
-        <Notice title="We couldn't continue">{failure}</Notice>
-      </Frame>
-    );
+    return <AuthorizationNotice title="We couldn't continue">{failure}</AuthorizationNotice>;
   if (!transaction)
     return (
       <Frame>
@@ -333,11 +336,9 @@ function Authorize({ transactionId }: { transactionId: string }) {
     transaction.expires_at * 1000 <= Date.now()
   )
     return (
-      <Frame>
-        <Notice title="This sign-in request has expired">
-          Return to {transaction.client_name} and start again.
-        </Notice>
-      </Frame>
+      <AuthorizationNotice title="This sign-in request has expired">
+        Return to {transaction.client_name} and start again.
+      </AuthorizationNotice>
     );
   return (
     <Frame>

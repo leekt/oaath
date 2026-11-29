@@ -61,7 +61,7 @@ export function Join() {
         </dl>
       </header>
       {!signer ? (
-        <SignerStep onChosen={setSigner} />
+        <SignerStep headingLevel={2} onChosen={setSigner} />
       ) : (
         <section>
           <h2>Your signer is ready</h2>
