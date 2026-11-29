@@ -24,7 +24,15 @@ import {
 import { GrantTerms, grantFailure, when } from "./GrantReview.js";
 import { enableNonce, reviewedRequest, signGrantApproval } from "./root-signing.js";
 import { Button as SchematicAction } from "./schematic/components";
-import { CancelButton, Frame, message, Notice, QrCode, SignerStep } from "./shared.js";
+import {
+  CancelButton,
+  ChangeAccountButton,
+  Frame,
+  message,
+  Notice,
+  QrCode,
+  SignerStep,
+} from "./shared.js";
 import { type RememberedSigner, shortAddress, signerDetail } from "./signers.js";
 
 const PENDING_REQUEST_HINT_PREFIX = "oaath.pending-request-hint/v1:";
@@ -220,6 +228,7 @@ export function AskOwner({
   account,
   onAsk,
   onCancel,
+  onChangeAccount,
 }: {
   transaction: PortalTransaction;
   detail: GrantDetail;
@@ -228,6 +237,7 @@ export function AskOwner({
   /** May first sign the member in (a request bound by the app's login). */
   onAsk: () => void | Promise<void>;
   onCancel: () => void;
+  onChangeAccount?: (() => void) | undefined;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [busy, setBusy] = useState(false);
@@ -272,6 +282,7 @@ export function AskOwner({
         >
           {busy ? "Sending request…" : "Send request to the owner"}
         </SchematicAction>
+        <ChangeAccountButton onChangeAccount={onChangeAccount} disabled={busy} />
       </div>
       {error && (
         <p className="error" role="alert">

@@ -13,6 +13,7 @@
  * @author taek <leekt216@gmail.com>
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useAccountCreation } from "./account-creation.js";
 import {
   type PolicyTemplate,
   type PortalAccount,
@@ -753,13 +754,41 @@ const ImportAccount = lazy(() =>
 /** `/accounts`: the owner's accounts and their members. */
 export function ManageAccounts() {
   const [signer, setSigner] = useState<RememberedSigner | null>(null);
+  if (!signer)
+    return (
+      <Frame>
+        <header className="client">
+          <h1 className="context-title">Manage your accounts</h1>
+          <p className="quiet">Manage members, review app requests and set the access you share.</p>
+          <a href="/">Back to OAAth</a>
+        </header>
+        <SignerStep headingLevel={2} onChosen={setSigner} />
+      </Frame>
+    );
+
+  return (
+    <Frame variant="workspace">
+      <OwnedAccounts signer={signer} onSignedOut={() => setSigner(null)} />
+    </Frame>
+  );
+}
+
+function OwnedAccounts({
+  signer,
+  onSignedOut,
+}: {
+  signer: RememberedSigner;
+  onSignedOut: () => void;
+}) {
   const [accounts, setAccounts] = useState<readonly PortalAccount[] | null>(null);
   const [chosen, setChosen] = useState<PortalAccount | null>(null);
   const [importing, setImporting] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { create, creating } = useAccountCreation(signer.signer_id);
+  const busy = creating || signingOut;
 
   const load = useCallback(() => {
-    if (!signer) return;
     portalApi.signerAccounts(signer.signer_id).then(
       (response) => {
         const owned = response.accounts.filter((account) => account.role === "root");
@@ -769,56 +798,105 @@ export function ManageAccounts() {
       },
       (failure: unknown) => setError(linkMessage(failure)),
     );
-  }, [signer]);
+  }, [signer.signer_id]);
   useEffect(load, [load]);
 
+  async function createFirstAccount() {
+    setError(null);
+    try {
+      const account = await create();
+      if (account) {
+        setAccounts([account]);
+        setChosen(account);
+      }
+    } catch (failure) {
+      setError(message(failure));
+    }
+  }
+
+  async function signOut() {
+    setSigningOut(true);
+    setError(null);
+    try {
+      await portalApi.signOut();
+      onSignedOut();
+    } catch (failure) {
+      setError(message(failure));
+      setSigningOut(false);
+    }
+  }
+
   return (
-    <Frame variant={signer ? "workspace" : "auth"}>
-      {!signer && (
-        <header className="client">
-          <h1 className="context-title">Manage your accounts</h1>
-          <p className="quiet">Manage members, review app requests and set the access you share.</p>
-          <a href="/">Back to OAAth</a>
-        </header>
-      )}
-      {!signer && <SignerStep headingLevel={2} onChosen={setSigner} />}
-      {signer && !chosen && (
+    <>
+      <div className="console-session">
+        <span>Signed in as {signer.label}</span>
+        <SchematicAction type="button" variant="ghost" onClick={signOut} disabled={busy}>
+          {signingOut ? "Signing out…" : "Sign out"}
+        </SchematicAction>
+      </div>
+      {!chosen && (
         <section aria-labelledby="owned-heading">
           <h1 id="owned-heading">Accounts you own</h1>
-          <p className="quiet">Choose an account to manage its members, policies and app access.</p>
-          {accounts?.length === 0 && <p className="quiet">This signer owns no account.</p>}
-          {accounts && accounts.length > 0 && (
-            <ul className="ds-choice-list">
-              {accounts.map((account) => (
-                <li key={account.account_id}>
-                  <SchematicAction
-                    type="button"
-                    variant="choice"
-                    aria-label={`Smart account ${account.address}`}
-                    onClick={() => setChosen(account)}
-                  >
-                    <span className="badge badge-account" aria-hidden="true" />
-                    <span className="ds-choice-copy">
-                      <span className="ds-choice-title mono">{shortAddress(account.address)}</span>
-                      <span className="ds-choice-description">
-                        Smart account · Owner{"address" in account.profile && " · Imported"}
-                      </span>
-                    </span>
-                  </SchematicAction>
-                </li>
-              ))}
-            </ul>
+          {accounts === null && !error && (
+            <p className="quiet" role="status">
+              Loading accounts…
+            </p>
           )}
-          <SchematicAction
-            type="button"
-            variant="secondary"
-            className="secondary"
-            aria-expanded={importing}
-            aria-controls="import-account"
-            onClick={() => setImporting(!importing)}
-          >
-            Import an existing account
-          </SchematicAction>
+          {accounts?.length === 0 && <p className="quiet">This signer has no accounts yet.</p>}
+          {accounts && accounts.length > 0 && (
+            <>
+              <p className="quiet">
+                Choose an account to manage its members, policies and app access.
+              </p>
+              <ul className="ds-choice-list">
+                {accounts.map((account) => (
+                  <li key={account.account_id}>
+                    <SchematicAction
+                      type="button"
+                      variant="choice"
+                      disabled={busy}
+                      aria-label={`Smart account ${account.address}`}
+                      onClick={() => setChosen(account)}
+                    >
+                      <span className="badge badge-account" aria-hidden="true" />
+                      <span className="ds-choice-copy">
+                        <span className="ds-choice-title mono">
+                          {shortAddress(account.address)}
+                        </span>
+                        <span className="ds-choice-description">
+                          Smart account · Owner{"address" in account.profile && " · Imported"}
+                        </span>
+                      </span>
+                    </SchematicAction>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <div className="actions account-actions">
+            {accounts?.length === 0 && (
+              <SchematicAction
+                type="button"
+                variant="primary"
+                className="primary"
+                disabled={busy || importing}
+                onClick={createFirstAccount}
+              >
+                {creating ? "Creating account…" : "Create account"}
+              </SchematicAction>
+            )}
+            <SchematicAction
+              type="button"
+              variant="secondary"
+              className="secondary"
+              aria-expanded={importing}
+              aria-controls="import-account"
+              disabled={busy}
+              onClick={() => setImporting(!importing)}
+            >
+              Import an existing account
+            </SchematicAction>
+          </div>
           {importing && (
             <Suspense fallback={<p className="quiet">Loading…</p>}>
               <ImportAccount
@@ -832,7 +910,7 @@ export function ManageAccounts() {
           )}
         </section>
       )}
-      {chosen && signer && (
+      {chosen && (
         <section aria-labelledby="account-members-heading">
           <div className="workspace-title">
             <div>
@@ -857,6 +935,6 @@ export function ManageAccounts() {
           {error}
         </p>
       )}
-    </Frame>
+    </>
   );
 }
