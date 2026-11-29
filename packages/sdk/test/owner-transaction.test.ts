@@ -6,7 +6,7 @@
  */
 import { hashOwnerTransactionRequest } from "@oaath/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { portalWallet, requestOwnerTransaction } from "../src/index.js";
+import { OaathClientError, portalWallet, requestOwnerTransaction } from "../src/index.js";
 import { installOAuthPortal } from "./support/oauth-portal.js";
 
 const FROM = `0x${"11".repeat(20)}` as const;
@@ -69,6 +69,37 @@ describe("requestOwnerTransaction", () => {
       code: "oaath_client_state_conflict",
       source: "oauth_transaction_mismatch",
     });
+  });
+
+  it("treats a closed popup with an unfinished result as interrupted", async () => {
+    const send = vi.fn(async () => {
+      popups[0]!.closed = true;
+      return new Promise<never>(() => {});
+    });
+    const { login, popups, tokenCalls } = await portal(send);
+    await expect(requestOwnerTransaction({ ...login, request })).rejects.toMatchObject({
+      code: "oaath_client_authorization_interrupted",
+      source: "popup_closed",
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(tokenCalls.count).toBe(0);
+  });
+
+  it("requires a verified redirect to report access denied", async () => {
+    const { login, tokenCalls } = await portal(async () => ({ transaction_hash: HASH }));
+    const launch = async () => {
+      throw new OaathClientError("oaath_client_access_denied", "launcher did not return");
+    };
+    await expect(requestOwnerTransaction({ ...login, request, launch })).rejects.toMatchObject({
+      code: "oaath_client_authorization_interrupted",
+      source: "launcher_failed",
+    });
+    expect(tokenCalls.count).toBe(0);
+
+    const { launch: decline } = await installOAuthPortal({ behaviour: "cancel" });
+    await expect(
+      requestOwnerTransaction({ ...login, request, launch: decline }),
+    ).rejects.toMatchObject({ code: "oaath_client_access_denied", source: "access_denied" });
   });
 });
 

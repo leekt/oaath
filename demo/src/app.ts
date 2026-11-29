@@ -109,16 +109,19 @@ function show(outcome: string, text: string) {
 function failed(error: unknown) {
   const code = (error as { code?: string } | null)?.code ?? "error";
   const message =
-    code === "access_denied"
+    code === "oaath_client_access_denied" || code === "oaath_client_permission_rejected"
       ? "The request was declined. You can start a new request when you're ready."
-      : (error as { rpcCode?: unknown } | null)?.rpcCode === -32001
-        ? "The bundler refused this site's API key (RPC -32001). Nothing was submitted."
-        : code === "uncertain"
-          ? "The submission has no confirmed answer yet. Reload to observe it; do not send it again."
-          : code === "oaath_client_submission_rejected"
-            ? `The bundler rejected the call (RPC ${(error as { rpcCode?: number | null }).rpcCode ?? "error"}). Nothing was submitted; you can send a new call.`
-            : `The action couldn't complete (${code}). No automatic retry was made. Check your connection and the account portal before continuing.`;
-  console.error("[oaath-demo]", code, error);
+      : code === "oaath_client_popup_blocked"
+        ? "Your browser blocked the OAAth window. Allow popups for this site and try again."
+        : code === "oaath_client_authorization_interrupted"
+          ? "OAAth closed before a result returned. Check your account or plan before trying again."
+          : (error as { rpcCode?: unknown } | null)?.rpcCode === -32001
+            ? "The bundler refused this site's API key (RPC -32001). Nothing was submitted."
+            : code === "uncertain"
+              ? "The submission has no confirmed answer yet. Reload to observe it; do not send it again."
+              : code === "oaath_client_submission_rejected"
+                ? `The bundler rejected the call (RPC ${(error as { rpcCode?: number | null }).rpcCode ?? "error"}). Nothing was submitted; you can send a new call.`
+                : `The action couldn't complete (${code}). No automatic retry was made. Check your connection and the account portal before continuing.`;
   show(code, message);
   $("feedback").dataset.tone = "error";
 }

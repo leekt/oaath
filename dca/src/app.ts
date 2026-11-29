@@ -108,16 +108,19 @@ function show(tone: "info" | "success" | "error", text: string) {
 function failed(error: unknown) {
   const code = (error as { code?: unknown } | null)?.code;
   const known = typeof code === "string" ? code : "error";
-  console.error("[oaath-dca]", known, error);
   show(
     "error",
-    known === "access_denied"
+    known === "oaath_client_access_denied" || known === "oaath_client_permission_rejected"
       ? "The request was declined. You can start again when you're ready."
-      : (error as { rpcCode?: unknown } | null)?.rpcCode === -32001
-        ? "The bundler refused this site's API key (RPC -32001). Nothing was submitted."
-        : known === "request_outcome_unknown"
-          ? "The service didn't answer. Reload to check the plan before trying again."
-          : `That didn't work (${known}). Nothing was retried automatically.`,
+      : known === "oaath_client_popup_blocked"
+        ? "Your browser blocked the OAAth window. Allow popups for this site and try again."
+        : known === "oaath_client_authorization_interrupted"
+          ? "OAAth closed before a result returned. Check your plan before trying again."
+          : (error as { rpcCode?: unknown } | null)?.rpcCode === -32001
+            ? "The bundler refused this site's API key (RPC -32001). Nothing was submitted."
+            : known === "request_outcome_unknown"
+              ? "The service didn't answer. Reload to check the plan before trying again."
+              : `That didn't work (${known}). Nothing was retried automatically.`,
   );
 }
 

@@ -56,9 +56,11 @@ export interface OaathSentOwnerTransaction {
 /**
  * Asks the signer whose wallet is `request.from` to review and send one exact
  * transaction in the issuer's portal. Fails with `oaath_client_popup_blocked`,
- * `oaath_client_access_denied` (cancelled or rejected), or
+ * `oaath_client_access_denied` (explicit denial),
+ * `oaath_client_authorization_interrupted` (the app did not get a result), or
  * `oaath_client_state_conflict` (source `oauth_transaction_mismatch`) when the
- * released transaction is not this request.
+ * released transaction is not this request. An interrupted result cannot prove
+ * that the wallet did not send the transaction.
  */
 export async function requestOwnerTransaction(
   value: OaathOwnerTransactionOptions,
