@@ -115,26 +115,6 @@ export function revocationObservationView(state: RevocationObservationState): {
   return { statusLine, pausedNotice, canCheckStatus, shouldSchedulePoll };
 }
 
-/** Read-only status fetch used for initial load, bounded auto-polls, and manual Check status. */
-export async function runReadOnlyRevocationCheck({
-  grantId,
-  state,
-  readRevocation = portalApi.revocation,
-  automatic = false,
-}: {
-  grantId: string;
-  state: RevocationObservationState;
-  readRevocation?: (id: string) => Promise<RevocationView>;
-  automatic?: boolean;
-}): Promise<RevocationObservationState> {
-  const started = beginRevocationCheck(state, automatic);
-  try {
-    return finishRevocationCheck(started, await readRevocation(grantId), automatic);
-  } catch (cause) {
-    return failRevocationCheck(started, failure(cause));
-  }
-}
-
 function failure(error: unknown): string {
   const code =
     error instanceof RootSigningError || error instanceof PortalApiError

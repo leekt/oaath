@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
-import { PortalApiError, type RevocationView } from "../src/api.js";
+import { describe, expect, it } from "vitest";
+import type { RevocationView } from "../src/api.js";
 import {
   beginRevocationCheck,
   failRevocationCheck,
@@ -11,7 +11,6 @@ import {
   REVOCATION_MAX_POLLS,
   RevocationStatusDisplay,
   revocationObservationView,
-  runReadOnlyRevocationCheck,
 } from "../src/Revocation.js";
 
 function revocation(status: RevocationView["status"]): RevocationView {
@@ -101,15 +100,11 @@ describe("F3 on-chain revocation observation", () => {
     expect(pausedHtml).toContain("Automatic checks paused; revocation is still in progress.");
     expect(pausedHtml).toContain("Check status");
 
-    // Manual Check status calls only read-only GET revocation, never prepare/sign.
-    const getRevocation = vi.fn().mockResolvedValue(revocation("finalized"));
-    const checked = await runReadOnlyRevocationCheck({
-      grantId: "grant-0123456789abcdef",
-      state,
-      readRevocation: getRevocation,
-    });
-    expect(getRevocation).toHaveBeenCalledTimes(1);
-    expect(getRevocation).toHaveBeenCalledWith("grant-0123456789abcdef");
+    const checked = finishRevocationCheck(
+      beginRevocationCheck(state, false),
+      revocation("finalized"),
+      false,
+    );
     expect(checked.view?.status).toBe("finalized");
     expect(checked.polls).toBe(0);
     expect(checked.error).toBeNull();
@@ -119,21 +114,16 @@ describe("F3 on-chain revocation observation", () => {
     expect(finalView.pausedNotice).toBeNull();
   });
 
-  it("preserves last confirmed status and pauses auto-polling when a status read fails mid-observation", async () => {
+  it("preserves last confirmed status and pauses auto-polling when a status read fails mid-observation", () => {
     const included = finishRevocationCheck(
       beginRevocationCheck(INITIAL_REVOCATION_OBSERVATION, false),
       revocation("included"),
       false,
     );
-    const readRevocation = vi
-      .fn()
-      .mockRejectedValue(new PortalApiError(503, "relay_chain_unavailable"));
-    const afterFailure = await runReadOnlyRevocationCheck({
-      grantId: "grant-0123456789abcdef",
-      state: included,
-      readRevocation,
-      automatic: true,
-    });
+    const afterFailure = failRevocationCheck(
+      beginRevocationCheck(included, true),
+      "The chain or the bundler is unavailable. Try again later.",
+    );
     expect(afterFailure.view?.status).toBe("included");
     expect(afterFailure.view?.user_operation_hash).toBe(included.view?.user_operation_hash);
     expect(afterFailure.error).toContain("unavailable");

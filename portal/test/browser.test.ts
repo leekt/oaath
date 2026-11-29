@@ -337,6 +337,7 @@ async function stubRelay(path: string, method: string, body: unknown) {
     return { requests: [] };
   if (path === `/portal/accounts/${ROOT_ACCOUNT.account_id}/members` && method === "GET")
     return {
+      revocation_grant_ids: revocationMemberEnabled ? ["grant-revocation-observe"] : [],
       members: [
         {
           signer_id: GRANT_SIGNER.signer_id,
