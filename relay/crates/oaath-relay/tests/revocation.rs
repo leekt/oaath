@@ -139,6 +139,58 @@ async fn a_submission_timeout_never_resubmits() {
 }
 
 #[tokio::test]
+async fn failed_revocation_reads_report_unavailable_and_keep_the_same_attempt() {
+    let (url, shared) = stub(Send::Accept).await;
+    let h = harness_with(configure(&url));
+    let granted = template_grant(&h).await;
+    suspend(&h, &granted).await;
+    let request = prepare(&h, &granted).await.ok(200)["request"].clone();
+    let sent = sign(&h, &granted, &request).await.ok(200).clone();
+    assert_eq!(sent["status"], "submitted");
+
+    let pending = status(&h, &granted).await.ok(200).clone();
+    assert_eq!(pending["status"], "submitted");
+    assert_eq!(pending["user_operation_hash"], sent["user_operation_hash"]);
+
+    shared.lock().unwrap().stalled_read = Some("eth_getUserOperationReceipt");
+    status(&h, &granted).await.failure(E::ChainUnavailable);
+    prepare(&h, &granted).await.failure(E::AlreadyDecided);
+
+    {
+        let mut rpc = shared.lock().unwrap();
+        rpc.stalled_read = None;
+        rpc.receipt = Some(json!(false));
+    }
+    status(&h, &granted).await.failure(E::ChainUnavailable);
+
+    {
+        let mut rpc = shared.lock().unwrap();
+        rpc.receipt = Some(receipt(&request, true));
+        rpc.stalled_read = Some("eth_getBlockByNumber");
+    }
+    status(&h, &granted).await.failure(E::ChainUnavailable);
+    let receipt_reads = calls(&shared, "eth_getUserOperationReceipt");
+
+    {
+        let mut rpc = shared.lock().unwrap();
+        rpc.stalled_read = None;
+        rpc.installed = false;
+    }
+    let recovered = status(&h, &granted).await.ok(200).clone();
+    assert_eq!(recovered["status"], "finalized");
+    assert_eq!(
+        recovered["user_operation_hash"],
+        sent["user_operation_hash"]
+    );
+    assert_eq!(
+        recovered["transaction_hash"],
+        receipt(&request, true)["receipt"]["transactionHash"]
+    );
+    assert_eq!(calls(&shared, "eth_getUserOperationReceipt"), receipt_reads);
+    assert_eq!(calls(&shared, "eth_sendUserOperation"), 1);
+}
+
+#[tokio::test]
 async fn a_bundler_rejection_fails_without_retry_and_the_budget_bounds_polling() {
     let (url, shared) = stub(Send::Reject).await;
     let h = harness_with(configure(&url));
