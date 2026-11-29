@@ -1,5 +1,21 @@
 # @oaath/cli
 
+## 0.3.14
+
+### Patch Changes
+
+- Report interrupted authorization separately from a verified OAuth decline. A closed
+  approval popup or failed launcher can leave the original transaction outcome
+  unknown, so apps can retain the attempt and check its result before sending
+  again. The SDK guide documents the public login and owner approval entry points.
+
+  The CLI identifies the invalid option or missing value and explains which RPC
+  input the doctor command needs.
+
+- Updated dependencies
+- Updated dependencies [c8846d5]
+  - @oaath/sdk@0.3.14
+
 ## 0.3.13
 
 ### Patch Changes
