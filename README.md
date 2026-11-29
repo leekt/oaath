@@ -126,7 +126,7 @@ this program. Versioned source does not imply npm publication.
 
 ## Development
 
-Requirements: Node.js 22.13 or newer, Bun 1.4.2 (pinned in `package.json`),
+Requirements: Node.js 22.13 or newer, Bun 1.4.4 (pinned in `package.json`),
 Rust for `relay/`, and Foundry's Anvil for local chain tests.
 
 ```sh
