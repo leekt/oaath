@@ -140,22 +140,33 @@ export function Policies({
               </span>
               <div className="member-actions">
                 {deleting === template.template_id ? (
-                  <SchematicAction
-                    type="button"
-                    variant="destructive"
-                    className="danger"
-                    disabled={busy}
-                    onClick={() =>
-                      run(async () => {
-                        await portalApi.deletePolicy(accountId, template.template_id);
-                        return templates.filter(
-                          (entry) => entry.template_id !== template.template_id,
-                        );
-                      })
-                    }
-                  >
-                    Confirm delete
-                  </SchematicAction>
+                  <>
+                    <SchematicAction
+                      type="button"
+                      variant="destructive"
+                      className="danger"
+                      disabled={busy}
+                      onClick={() =>
+                        run(async () => {
+                          await portalApi.deletePolicy(accountId, template.template_id);
+                          return templates.filter(
+                            (entry) => entry.template_id !== template.template_id,
+                          );
+                        })
+                      }
+                    >
+                      Confirm delete
+                    </SchematicAction>
+                    <SchematicAction
+                      type="button"
+                      variant="secondary"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => setDeleting(null)}
+                    >
+                      Keep
+                    </SchematicAction>
+                  </>
                 ) : (
                   <>
                     <SchematicAction

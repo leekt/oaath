@@ -12,6 +12,7 @@ import { CHAINS, ether, SELECTORS } from "./GrantReview.js";
 import { reviewedOperation, signOperation } from "./operation-signing.js";
 import { RootSigningError } from "./root-signing.js";
 import { Button as SchematicAction } from "./schematic/components";
+import { ChangeAccountButton } from "./shared.js";
 import { type RememberedSigner, shortAddress } from "./signers.js";
 
 function gwei(wei: string): string {
@@ -63,6 +64,7 @@ export function OperationReview({
   account,
   onApproved,
   onCancel,
+  onChangeAccount,
 }: {
   clientName: string;
   request: unknown;
@@ -70,6 +72,7 @@ export function OperationReview({
   account: PortalAccount;
   onApproved: (artifact: string) => void;
   onCancel: () => void;
+  onChangeAccount?: (() => void) | undefined;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -164,6 +167,7 @@ export function OperationReview({
         >
           Approve and sign
         </SchematicAction>
+        <ChangeAccountButton onChangeAccount={onChangeAccount} disabled={busy} />
       </div>
       {(error ?? reviewed.error) && (
         <p className="error" role="alert">

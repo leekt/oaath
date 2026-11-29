@@ -27,6 +27,7 @@ import {
   signGrantApproval,
 } from "./root-signing.js";
 import { Button as SchematicAction } from "./schematic/components";
+import { ChangeAccountButton } from "./shared.js";
 import { type RememberedSigner, shortAddress } from "./signers.js";
 
 /** Well-known ERC-20 selectors; anything else is shown as its hex selector. */
@@ -177,6 +178,7 @@ export function GrantReview({
   account,
   onApproved,
   onCancel,
+  onChangeAccount,
 }: {
   transaction: PortalTransaction;
   detail: GrantDetail;
@@ -184,6 +186,7 @@ export function GrantReview({
   account: PortalAccount;
   onApproved: (artifact: string) => void;
   onCancel: () => void;
+  onChangeAccount?: (() => void) | undefined;
 }) {
   const [prepared, setPrepared] = useState<{
     response: PrepareGrantResponse;
@@ -272,6 +275,7 @@ export function GrantReview({
         >
           Approve and sign
         </SchematicAction>
+        <ChangeAccountButton onChangeAccount={onChangeAccount} disabled={busy} />
       </div>
       {error && (
         <p className="error" role="alert">

@@ -255,6 +255,9 @@ summary {
 .actions > button {
   flex: 1 1 auto;
 }
+.account-actions > button {
+  flex: 0 1 auto;
+}
 .primary,
 .secondary,
 .danger,

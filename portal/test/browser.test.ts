@@ -93,6 +93,7 @@ class StubResponse {
     this.body = body;
   }
 }
+let lostCreationReply: Promise<void> | null = null;
 
 function json(response: import("node:http").ServerResponse, status: number, body: unknown) {
   response.writeHead(status, { "content-type": "application/json" });
@@ -331,7 +332,11 @@ const PAYMENTS: PolicyTemplate = {
 async function stubRelay(path: string, method: string, body: unknown) {
   const link = /^\/portal\/links\/(link-[\w-]+)$/u.exec(path);
   if (link?.[1] && method === "GET") return portalLink(link[1]);
-  if (path === `/portal/accounts/${ROOT_ACCOUNT.account_id}/policies` && method === "GET")
+  if (
+    (path === `/portal/accounts/${ROOT_ACCOUNT.account_id}/policies` ||
+      path === "/portal/accounts/account-signer-first-account/policies") &&
+    method === "GET"
+  )
     return { policies: [PAYMENTS] };
   if (path === `/portal/accounts/${ROOT_ACCOUNT.account_id}/requests` && method === "GET")
     return { requests: [] };
@@ -377,6 +382,8 @@ async function stubRelay(path: string, method: string, body: unknown) {
     const next = revocationSequence.length > 1 ? revocationSequence.shift() : revocationSequence[0];
     return next ?? null;
   }
+  if (path === "/portal/accounts/account-signer-first-account/members" && method === "GET")
+    return { members: [], revocation_grant_ids: [] };
   // A relay that prepares the dapp's grant instead of the member's.
   if (path === "/portal/links/link-template/prepare" && method === "POST")
     return grantPreparation(ROOT_ACCOUNT);
@@ -418,6 +425,7 @@ async function stubRelay(path: string, method: string, body: unknown) {
       signer_id: (body as { signer_id: string }).signer_id,
       expires_at: NOW + 1800,
     } satisfies SignInResponse;
+  if (path === "/portal/sessions" && method === "DELETE") return {};
   if (path === "/portal/signers" && method === "POST")
     return { signer_id: "signer-passkey" } satisfies RegisterSignerResponse;
   const listed = /^\/portal\/signers\/([\w-]+)\/accounts$/u.exec(path);
@@ -532,6 +540,12 @@ beforeAll(async () => {
       calls.push({ method: request.method ?? "GET", path: url.pathname, body });
       const result = await stubRelay(url.pathname, request.method ?? "GET", body);
       if (result instanceof StubResponse) return json(response, result.status, result.body);
+      if (url.pathname === "/portal/accounts" && request.method === "POST" && lostCreationReply) {
+        const reply = lostCreationReply;
+        lostCreationReply = null;
+        await reply;
+        return response.destroy();
+      }
       return result === null
         ? json(response, 404, { error: { code: "relay_not_found" } })
         : json(response, 200, result);
@@ -809,6 +823,50 @@ describe("portal in Chrome", () => {
     },
   );
 
+  it("creates the first account with one key, keeps a policy, and signs out from Accounts", async () => {
+    calls.length = 0;
+    const page = await openPortal([{ ...WALLET_SIGNER, signer_id: "signer-first-account" }]);
+    let dropReply = () => {};
+    try {
+      await page.goto(`${origin}/accounts`);
+      await page.locator("#wallet-method").click();
+      await clickText(page, "Test Wallet");
+      await page.waitForSelector("::-p-text(This signer has no accounts yet.)");
+      await capture(page, "first-account");
+      lostCreationReply = new Promise((resolve) => {
+        dropReply = resolve;
+      });
+      await clickText(page, "Create account");
+      expect(await page.$("button[disabled]::-p-text(Creating account…)")).not.toBeNull();
+      expect(await page.$("button[disabled]::-p-text(Sign out)")).not.toBeNull();
+      dropReply();
+      await page.waitForSelector("#account-members-heading");
+      await page.waitForSelector(`button[aria-label="Delete ${PAYMENTS.name}"]`);
+      const createCalls = calls.filter(
+        (call) => call.path === "/portal/accounts" && call.method === "POST",
+      );
+      expect(createCalls).toHaveLength(2);
+      expect(
+        new Set(createCalls.map((call) => (call.body as { creation_key: string }).creation_key))
+          .size,
+      ).toBe(1);
+
+      await page.locator(`button[aria-label="Delete ${PAYMENTS.name}"]`).click();
+      await clickText(page, "Keep");
+      expect(await page.$(`button[aria-label="Delete ${PAYMENTS.name}"]`)).not.toBeNull();
+      expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+
+      await clickText(page, "Sign out");
+      await page.waitForSelector("#signer-heading");
+      expect(await page.$("#account-members-heading")).toBeNull();
+      expect(calls.at(-1)).toMatchObject({ method: "DELETE", path: "/portal/sessions" });
+    } finally {
+      dropReply();
+      lostCreationReply = null;
+      await page.close();
+    }
+  });
+
   it("waits for delayed wallet announcements before showing an empty state", async () => {
     const page = await browser.newPage();
     await page.evaluateOnNewDocument(() => {
@@ -1055,6 +1113,11 @@ describe("portal in Chrome", () => {
       path: "/portal/transactions/par-grant/prepare",
       body: { signer_id: "signer-grant", account_id: "account-grant-root" },
     });
+    await clickText(page, "Change account");
+    await page.waitForSelector("#account-heading");
+    await page.waitForSelector("::-p-text(0xcdcd…cdcd)");
+    expect(calls.some((call) => call.path.endsWith("/decision"))).toBe(false);
+    expect(await walletMethods(page)).toEqual(["eth_requestAccounts", "personal_sign"]);
     await page.close();
   });
 
@@ -1137,6 +1200,7 @@ describe("portal in Chrome", () => {
     expect(await page.$("#signer-heading")).toBeNull();
     expect(await page.$("#account-heading")).toBeNull();
     expect(await page.$(".flow-progress")).toBeNull();
+    expect(await page.$("button::-p-text(Change account)")).toBeNull();
     await capture(page, "6b-grant-bound-review");
     // Nothing was signed in: the root's one signature is the whole proof.
     expect(calls.map((call) => call.path)).toEqual([

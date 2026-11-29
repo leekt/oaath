@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CHAINS, ether } from "./GrantReview.js";
 import { Button as SchematicAction } from "./schematic/components";
 import { findWallet } from "./session.js";
+import { ChangeAccountButton } from "./shared.js";
 import { type Eip1193Provider, type RememberedSigner, shortAddress } from "./signers.js";
 
 class TransactionError extends Error {
@@ -128,12 +129,14 @@ export function TransactionReview({
   signer,
   onApproved,
   onCancel,
+  onChangeAccount,
 }: {
   clientName: string;
   request: unknown;
   signer: RememberedSigner;
   onApproved: (transactionHash: string) => void;
   onCancel: () => void;
+  onChangeAccount?: (() => void) | undefined;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -224,6 +227,7 @@ export function TransactionReview({
         >
           Send from my wallet
         </SchematicAction>
+        <ChangeAccountButton onChangeAccount={onChangeAccount} disabled={busy} />
       </div>
       {(error ?? checked.error) && (
         <p className="error" role="alert">

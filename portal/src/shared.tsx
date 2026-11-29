@@ -372,6 +372,27 @@ export function SignerStep({
   );
 }
 
+export function ChangeAccountButton({
+  onChangeAccount,
+  disabled,
+}: {
+  onChangeAccount: (() => void) | undefined;
+  disabled: boolean;
+}) {
+  if (!onChangeAccount) return null;
+  return (
+    <SchematicAction
+      type="button"
+      variant="secondary"
+      className="secondary"
+      disabled={disabled}
+      onClick={onChangeAccount}
+    >
+      Change account
+    </SchematicAction>
+  );
+}
+
 export function CancelButton({ onCancel, disabled }: { onCancel: () => void; disabled: boolean }) {
   return (
     <SchematicAction

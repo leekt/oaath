@@ -11,6 +11,7 @@
  */
 import { ArrowRight, Fingerprint, KeyRound, ShieldCheck } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useAccountCreation } from "./account-creation.js";
 import {
   type DecisionRequest,
   type GrantDetail,
@@ -330,6 +331,10 @@ function Authorize({ transactionId }: { transactionId: string }) {
     (detail): detail is TransactionDetail => detail.type === "oaath_transaction",
   );
   const bound = "bound" in step && step.bound === true;
+  const changeAccount =
+    transaction.bound === null && (step.name === "review" || step.name === "ask")
+      ? () => setStep({ name: "account", signer: step.signer })
+      : undefined;
   if (
     step.name !== "requested" &&
     step.name !== "returning" &&
@@ -414,6 +419,7 @@ function Authorize({ transactionId }: { transactionId: string }) {
           account={step.account}
           onApproved={(artifact) => finish(step.signer, step.account, artifact)}
           onCancel={cancel}
+          onChangeAccount={changeAccount}
         />
       )}
       {step.name === "ask" && grant && (
@@ -426,6 +432,7 @@ function Authorize({ transactionId }: { transactionId: string }) {
             step.bound ? signInAndAsk(step.signer, step.account) : ask(step.signer, step.account)
           }
           onCancel={cancel}
+          onChangeAccount={changeAccount}
         />
       )}
       {step.name === "requested" && (
@@ -464,6 +471,7 @@ function Authorize({ transactionId }: { transactionId: string }) {
           account={step.account}
           onApproved={(artifact) => finish(step.signer, step.account, artifact)}
           onCancel={cancel}
+          onChangeAccount={changeAccount}
         />
       )}
       {step.name === "review" && sendable && (
@@ -473,6 +481,7 @@ function Authorize({ transactionId }: { transactionId: string }) {
           signer={step.signer}
           onApproved={(hash) => finish(step.signer, step.account, hash)}
           onCancel={cancel}
+          onChangeAccount={changeAccount}
         />
       )}
       {step.name === "returning" && (
@@ -509,7 +518,7 @@ function AccountStep({
   const [accounts, setAccounts] = useState<readonly PortalAccount[] | null>(null);
   const [linking, setLinking] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { create, creating: busy } = useAccountCreation(signer.signer_id);
   const [error, setError] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -538,33 +547,18 @@ function AccountStep({
     load();
   }, [load]);
 
-  async function create() {
-    setBusy(true);
+  async function createAccount() {
     setError(null);
     try {
-      const body = {
-        root_signer_id: signer.signer_id,
-        creation_key: Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-          byte.toString(16).padStart(2, "0"),
-        ).join(""),
-      };
-      // A lost reply is retried once with the same key: it answers the same
-      // account, never a second one.
-      const created = await portalApi
-        .createAccount(body)
-        .catch((failure: unknown) =>
-          failure instanceof PortalApiError && failure.code === "network_unavailable"
-            ? portalApi.createAccount(body)
-            : Promise.reject(failure),
-        );
-      setAccounts((current) => [
-        ...(current ?? []).filter((account) => account.account_id !== created.account_id),
-        { ...created, role: "root", status: "active" },
-      ]);
+      const account = await create();
+      if (account)
+        setAccounts((current) => [
+          ...(current ?? []).filter((row) => row.account_id !== account.account_id),
+          account,
+        ]);
     } catch (failure) {
       setError(message(failure));
     }
-    setBusy(false);
   }
 
   return (
@@ -574,7 +568,13 @@ function AccountStep({
       </h1>
       <p className="quiet">
         Signing in as {signer.label}{" "}
-        <SchematicAction type="button" variant="ghost" className="link" onClick={onBack}>
+        <SchematicAction
+          type="button"
+          variant="ghost"
+          className="link"
+          disabled={busy}
+          onClick={onBack}
+        >
           Change
         </SchematicAction>
       </p>
@@ -624,10 +624,10 @@ function AccountStep({
           className={
             accounts?.some((account) => account.status === "active") ? "secondary" : "primary"
           }
-          disabled={busy}
-          onClick={create}
+          disabled={busy || linking || importing}
+          onClick={createAccount}
         >
-          Create account
+          {busy ? "Creating account…" : "Create account"}
         </SchematicAction>
         {!rootOnly && (
           <SchematicAction
