@@ -1623,17 +1623,36 @@ describe("a member's grant request waits for the account root", () => {
     await click(root, "::-p-text(Approve and sign)");
     await root.waitForSelector("::-p-text(Signer added)");
 
-    // The member picks the account and sends the request; the dapp gets a code at once.
+    // The member picks the account and sends the request; the link appears only after acceptance.
     await click(popup, `button[aria-label='Smart account ${address}, Signer']`);
     await popup.waitForSelector("#ask-heading");
     await capture(popup, "ask-owner");
     const ask = await popup.$eval("main", (node) => (node as HTMLElement).innerText);
     expect(ask).toContain(`0x${"d1".repeat(20)}`);
     const requestId = pushed.requestUri.split(":").pop() ?? "";
-    expect(ask).toContain(`${portal}/requests/${requestId}`);
+    expect(ask).not.toContain(`${portal}/requests/${requestId}`);
+    expect(await popup.$("#request-url")).toBeNull();
+    await click(popup, "::-p-text(Send request to the owner)");
+    const requestLink = await popup.waitForSelector("#request-url");
+    const requestHref = (await requestLink?.evaluate((node) => node.textContent)) ?? "";
+    expect(requestHref).toBe(`${portal}/requests/${requestId}`);
+    const sent = await popup.$eval("main", (node) => (node as HTMLElement).innerText);
+    expect(sent).toContain("Approval pending");
+
+    // The shared request link is live AFTER Send and BEFORE Return.
+    await root.goto(requestHref);
+    await click(root, "#wallet-method");
+    await click(root, "::-p-text(E2E Wallet)");
+    await root.waitForSelector("#request-status");
+    const requestView = await root.$eval("main", (node) => (node as HTMLElement).innerText);
+    expect(requestView).toContain("Waiting for the owner's approval.");
+    expect(requestView).toContain("E2E Grant Dapp");
+    expect(await root.$("::-p-text(Approve and sign)")).not.toBeNull();
+
+    // Returning sends the member back to the dapp with the accepted code callback.
     await Promise.all([
       popup.waitForNavigation(),
-      click(popup, "::-p-text(Send request to the owner)"),
+      click(popup, "::-p-text(Return to E2E Grant Dapp)"),
     ]);
     const callback = new URL(popup.url());
     expect(callback.searchParams.get("state")).toBe("grant-state");
@@ -1707,10 +1726,13 @@ async function memberAsksRoot(demo: GrantDemo) {
   await click(root, "::-p-text(Approve and sign)");
   await root.waitForSelector("::-p-text(Signer added)");
 
-  // The member sends the request: the SDK journals the code and reports pending.
+  // The member sends the request, then returns to the dapp: the SDK journals the code and reports pending.
   await click(popup, `button[aria-label='Smart account ${address}, Signer']`);
   await popup.waitForSelector("#ask-heading");
+  expect(await popup.$("#request-url")).toBeNull();
   await click(popup, "::-p-text(Send request to the owner)");
+  await popup.waitForSelector("#request-url");
+  await click(popup, "::-p-text(Return to OAAth Grant demo)");
   expect(await outcome(dappPage.page)).toBe("pending");
   expect(await dappPage.page.$eval("#account", (node) => node.textContent)).toBe("");
   return { root, address, device, dappPage };

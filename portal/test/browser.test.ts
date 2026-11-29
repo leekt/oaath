@@ -27,6 +27,7 @@ import type {
   DecisionRequest,
   GrantDetail,
   IdentifiedSigner,
+  PendingRequest,
   PolicyTemplate,
   PortalAccount,
   PortalLink,
@@ -75,6 +76,19 @@ let origin: string;
 let browser: Browser;
 const calls: Call[] = [];
 const accounts = new Map<string, PortalAccount[]>();
+const pendingRequests = new Map<
+  string,
+  { readonly redirect: string; readonly view: PendingRequest }
+>();
+
+class StubResponse {
+  readonly status: number;
+  readonly body: unknown;
+  constructor(status: number, body: unknown) {
+    this.status = status;
+    this.body = body;
+  }
+}
 
 function json(response: import("node:http").ServerResponse, status: number, body: unknown) {
   response.writeHead(status, { "content-type": "application/json" });
@@ -128,6 +142,12 @@ const ROOT_ACCOUNT: PortalAccount = {
     entryPoint: { version: "0.9" },
     ownerCredential: WALLET_SIGNER.profile,
   },
+};
+const MEMBER_ACCOUNT: PortalAccount = {
+  ...ROOT_ACCOUNT,
+  account_id: "account-grant-member",
+  address: `0x${"cd".repeat(20)}`,
+  role: "permission",
 };
 const GRANT_SIGNER: RememberedSigner = { ...WALLET_SIGNER, signer_id: "signer-grant" };
 /** A wallet with a real key, the root of an imported, undeployed Kernel 0.3.3 account. */
@@ -218,11 +238,13 @@ function grantTransaction(id: string): PortalTransaction {
     bound:
       id === "par-grant-offline"
         ? { signer_id: OFFLINE_SIGNER.signer_id, account: OFFLINE_ACCOUNT }
-        : id.endsWith("-bound")
-          ? { signer_id: GRANT_SIGNER.signer_id, account: ROOT_ACCOUNT }
-          : id.endsWith("-elsewhere")
-            ? { signer_id: "signer-other-device", account: ROOT_ACCOUNT }
-            : null,
+        : id === "par-grant-member-bound"
+          ? { signer_id: GRANT_SIGNER.signer_id, account: MEMBER_ACCOUNT }
+          : id.endsWith("-bound")
+            ? { signer_id: GRANT_SIGNER.signer_id, account: ROOT_ACCOUNT }
+            : id.endsWith("-elsewhere")
+              ? { signer_id: "signer-other-device", account: ROOT_ACCOUNT }
+              : null,
   };
 }
 
@@ -311,7 +333,7 @@ async function stubRelay(path: string, method: string, body: unknown) {
   if (path === "/portal/links/link-template/prepare" && method === "POST")
     return grantPreparation(ROOT_ACCOUNT);
   const grant =
-    /^\/portal\/transactions\/(par-grant(?:-tampered|-bound|-elsewhere|-offline)?)(\/prepare)?$/u.exec(
+    /^\/portal\/transactions\/(par-grant(?:-tampered|-bound|-elsewhere|-offline|-member-bound|-member-fail)?)(\/prepare)?$/u.exec(
       path,
     );
   if (grant?.[1] && !grant[2] && method === "GET") return grantTransaction(grant[1]);
@@ -371,13 +393,50 @@ async function stubRelay(path: string, method: string, body: unknown) {
     accounts.set(signer, [{ ...created, role: "root", status: "active" }]);
     return created;
   }
-  if (/^\/portal\/transactions\/par-[\w-]+\/decision$/u.test(path) && method === "POST")
-    return {
-      redirect:
-        (body as DecisionRequest).outcome === "cancelled"
-          ? `${origin}/dapp/callback?error=access_denied&state=s`
-          : `${origin}/dapp/callback?code=code-1&state=s`,
-    } satisfies RedirectResponse;
+  const pendingMatch = /^\/portal\/requests\/(par-[\w-]+)$/u.exec(path);
+  if (pendingMatch?.[1] && method === "GET")
+    return pendingRequests.get(pendingMatch[1])?.view ?? null;
+  const redirectMatch = /^\/portal\/transactions\/(par-[\w-]+)\/redirect$/u.exec(path);
+  if (redirectMatch?.[1] && method === "GET") {
+    const entry = pendingRequests.get(redirectMatch[1]);
+    return entry ? ({ redirect: entry.redirect } satisfies RedirectResponse) : null;
+  }
+  const decisionMatch = /^\/portal\/transactions\/(par-[\w-]+)\/decision$/u.exec(path);
+  if (decisionMatch?.[1] && method === "POST") {
+    const id = decisionMatch[1];
+    const decision = body as DecisionRequest;
+    if (id === "par-grant-member-fail" && decision.outcome === "request_approval") {
+      return new StubResponse(403, { error: { code: "relay_forbidden" } });
+    }
+    const redirect =
+      decision.outcome === "cancelled"
+        ? `${origin}/dapp/callback?error=access_denied&state=s`
+        : `${origin}/dapp/callback?code=code-1&state=s`;
+    if (decision.outcome === "request_approval") {
+      const prepared = grantPreparation(MEMBER_ACCOUNT);
+      pendingRequests.set(id, {
+        redirect,
+        view: {
+          request_id: id,
+          status: "pending",
+          account_id: MEMBER_ACCOUNT.account_id,
+          address: MEMBER_ACCOUNT.address,
+          client_name: "Example Dapp",
+          redirect_origin: origin,
+          member: {
+            signer_id: GRANT_SIGNER.signer_id,
+            kind: GRANT_SIGNER.profile.kind,
+            profile: GRANT_SIGNER.profile,
+          },
+          permission_request: prepared.permission_request,
+          chains: GRANT_DETAIL.chains,
+          created_at: NOW,
+          expires_at: GRANT_DETAIL.expires_at,
+        },
+      });
+    }
+    return { redirect } satisfies RedirectResponse;
+  }
   if (path === `/portal/signers/by-credential/${KNOWN_CREDENTIAL}` && method === "GET")
     return {
       signer_id: "signer-known-passkey",
@@ -415,15 +474,7 @@ function stubChain(body: unknown): unknown {
 
 beforeAll(async () => {
   await access(join(DIST, "index.html"));
-  accounts.set(GRANT_SIGNER.signer_id, [
-    ROOT_ACCOUNT,
-    {
-      ...ROOT_ACCOUNT,
-      account_id: "account-grant-member",
-      address: `0x${"cd".repeat(20)}`,
-      role: "permission",
-    },
-  ]);
+  accounts.set(GRANT_SIGNER.signer_id, [ROOT_ACCOUNT, MEMBER_ACCOUNT]);
   server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     let raw = "";
@@ -432,6 +483,7 @@ beforeAll(async () => {
     if (url.pathname.startsWith("/portal/")) {
       calls.push({ method: request.method ?? "GET", path: url.pathname, body });
       const result = await stubRelay(url.pathname, request.method ?? "GET", body);
+      if (result instanceof StubResponse) return json(response, result.status, result.body);
       return result === null
         ? json(response, 404, { error: { code: "relay_not_found" } })
         : json(response, 200, result);
@@ -925,6 +977,76 @@ describe("portal in Chrome", () => {
       body: { signer_id: "signer-grant", account_id: "account-grant-root" },
     });
     await page.close();
+  });
+
+  it("hides the member request link before Send, shows pending link/QR and Return after acceptance, recovers on reload, and never repeats decision on Return", async () => {
+    calls.length = 0;
+    pendingRequests.delete("par-grant");
+    const page = await openPortal([GRANT_SIGNER], "par-grant");
+    await page.locator("#wallet-method").click();
+    await clickText(page, "Test Wallet");
+    await clickText(page, "0xcdcd…cdcd");
+    await page.waitForSelector("#ask-heading");
+    expect(await page.$("#request-url")).toBeNull();
+    expect(await page.$("::-p-text(Copy link)")).toBeNull();
+    expect(await page.$("::-p-text(Return to Example Dapp)")).toBeNull();
+
+    await clickText(page, "Send request to the owner");
+    await page.waitForSelector("#ask-sent-heading");
+    const url = await page.$eval("#request-url", (node) => node.textContent);
+    expect(url).toBe(`${origin}/requests/par-grant`);
+    expect(await page.$("::-p-text(Approval pending)")).not.toBeNull();
+    expect(await page.$("::-p-text(Copy link)")).not.toBeNull();
+    expect(await page.$("::-p-text(Return to Example Dapp)")).not.toBeNull();
+    expect(calls.filter((call) => call.path.endsWith("/decision"))).toHaveLength(1);
+
+    // Reloading verifies with the relay and stays on the live pending handoff screen.
+    await page.reload();
+    await page.waitForSelector("#ask-sent-heading");
+    expect(await page.$eval("#request-url", (node) => node.textContent)).toBe(
+      `${origin}/requests/par-grant`,
+    );
+
+    // Returning navigates to the accepted callback without repeating POST /decision.
+    await Promise.all([page.waitForNavigation(), clickText(page, "Return to Example Dapp")]);
+    expect(new URL(page.url()).searchParams.get("code")).toBe("code-1");
+    expect(calls.filter((call) => call.path.endsWith("/decision"))).toHaveLength(1);
+    await page.close();
+  });
+
+  it("preserves bound member handoff and stays honest without a sent state when submission fails", async () => {
+    calls.length = 0;
+    pendingRequests.delete("par-grant-member-bound");
+    const bound = await openPortal([GRANT_SIGNER], "par-grant-member-bound", true, "#ask-heading");
+    expect(await bound.$("#request-url")).toBeNull();
+    expect(await bound.$(".flow-progress")).toBeNull();
+    await clickText(bound, "Send request to the owner");
+    await bound.waitForSelector("#ask-sent-heading");
+    expect(await bound.$eval("#request-url", (node) => node.textContent)).toBe(
+      `${origin}/requests/par-grant-member-bound`,
+    );
+    await Promise.all([bound.waitForNavigation(), clickText(bound, "Return to Example Dapp")]);
+    expect(new URL(bound.url()).searchParams.get("code")).toBe("code-1");
+    expect(calls.filter((call) => call.path.endsWith("/decision"))).toHaveLength(1);
+    await bound.close();
+
+    calls.length = 0;
+    pendingRequests.delete("par-grant-member-fail");
+    const failing = await openPortal([GRANT_SIGNER], "par-grant-member-fail");
+    await failing.locator("#wallet-method").click();
+    await clickText(failing, "Test Wallet");
+    await clickText(failing, "0xcdcd…cdcd");
+    await failing.waitForSelector("#ask-heading");
+    await clickText(failing, "Send request to the owner");
+    const alert = await failing.waitForSelector("[role=alert]");
+    expect(await alert?.evaluate((node) => node.textContent)).toContain(
+      "can't send an approval request",
+    );
+    expect(await failing.$("#ask-sent-heading")).toBeNull();
+    expect(await failing.$("#request-url")).toBeNull();
+    expect(await failing.$("::-p-text(Return to Example Dapp)")).toBeNull();
+    expect(calls.some((call) => call.path.endsWith("/redirect"))).toBe(false);
+    await failing.close();
   });
 
   it("opens a request the dapp's login bound on the review, with no signer or account picker", async () => {

@@ -2,8 +2,10 @@
  * App access asked for by a member that does not own the account.
  *
  * - In the sign-in popup the member reviews the dapp's request and sends it to
- *   the owner (`AskOwner`); the dapp is sent back at once and receives its
- *   grant only after the owner approves.
+ *   the owner (`AskOwner`); once the relay records the pending request, the
+ *   popup shows the live request link/QR and a named Return button
+ *   (`RequestSent`) that navigates to the accepted callback without repeating
+ *   the decision.
  * - The owner approves or rejects from the members view (`PendingRequests`)
  *   or from the link the member shares (`/requests/{id}`, `RequestPage`).
  *   Approving is the same one root signature as a direct grant.
@@ -25,8 +27,137 @@ import { Button as SchematicAction } from "./schematic/components";
 import { CancelButton, Frame, message, Notice, QrCode, SignerStep } from "./shared.js";
 import { type RememberedSigner, shortAddress, signerDetail } from "./signers.js";
 
-function requestUrl(requestId: string): string {
-  return `${location.origin}/requests/${requestId}`;
+const PENDING_REQUEST_HINT_PREFIX = "oaath.pending-request-hint/v1:";
+
+function requestUrl(
+  requestId: string,
+  origin = typeof location === "object" ? location.origin : "",
+): string {
+  return `${origin}/requests/${requestId}`;
+}
+
+export function markPendingRequestSent(transactionId: string): void {
+  try {
+    sessionStorage.setItem(`${PENDING_REQUEST_HINT_PREFIX}${transactionId}`, "1");
+  } catch {
+    // Restricted storage: 409 recovery on resend still recovers from the relay.
+  }
+}
+
+export function hasPendingRequestHint(transactionId: string): boolean {
+  try {
+    return sessionStorage.getItem(`${PENDING_REQUEST_HINT_PREFIX}${transactionId}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function clearPendingRequestHint(transactionId: string): void {
+  try {
+    sessionStorage.removeItem(`${PENDING_REQUEST_HINT_PREFIX}${transactionId}`);
+  } catch {
+    // Ignore restricted storage cleanup errors.
+  }
+}
+
+export function isAcceptedRequestRedirect(redirect: string, expectedOrigin: string): boolean {
+  try {
+    const url = new URL(redirect);
+    return (
+      url.origin === expectedOrigin &&
+      Boolean(url.searchParams.get("code")) &&
+      !url.searchParams.has("error")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface AcceptedApprovalRequest {
+  readonly redirect: string;
+  readonly status: PendingRequest["status"];
+}
+
+/**
+ * Verifies with the authoritative relay that a pending request exists and has
+ * an accepted code redirect for the registered origin. Fails closed to null.
+ */
+export async function recoverApprovalRequest({
+  transactionId,
+  redirectOrigin,
+  api = portalApi,
+}: {
+  transactionId: string;
+  redirectOrigin: string;
+  api?: Pick<typeof portalApi, "pendingRequest" | "redirect">;
+}): Promise<AcceptedApprovalRequest | null> {
+  try {
+    const [pending, recovered] = await Promise.all([
+      api.pendingRequest(transactionId),
+      api.redirect(transactionId),
+    ]);
+    if (!isAcceptedRequestRedirect(recovered.redirect, redirectOrigin)) return null;
+    return { redirect: recovered.redirect, status: pending.status };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Records `request_approval` and returns the accepted redirect only after the
+ * relay confirms it. Recovers on lost reply or `relay_already_decided` only if
+ * the relay confirms both the pending request and an accepted code redirect.
+ */
+export async function submitApprovalRequest({
+  transactionId,
+  redirectOrigin,
+  signerId,
+  accountId,
+  api = portalApi,
+}: {
+  transactionId: string;
+  redirectOrigin: string;
+  signerId: string;
+  accountId: string;
+  api?: Pick<typeof portalApi, "decide" | "redirect" | "pendingRequest">;
+}): Promise<AcceptedApprovalRequest> {
+  try {
+    const { redirect } = await api.decide(transactionId, {
+      outcome: "request_approval",
+      signer_id: signerId,
+      account_id: accountId,
+    });
+    if (!isAcceptedRequestRedirect(redirect, redirectOrigin)) {
+      throw new PortalApiError(502, "relay_invalid_redirect");
+    }
+    return { redirect, status: "pending" };
+  } catch (failure) {
+    const recoverable =
+      failure instanceof PortalApiError &&
+      (failure.code === "network_unavailable" ||
+        failure.code === "relay_already_decided" ||
+        failure.status === 409);
+    if (!recoverable) throw failure;
+    const recovered = await recoverApprovalRequest({ transactionId, redirectOrigin, api });
+    if (recovered) return recovered;
+    throw failure;
+  }
+}
+
+function askMessage(error: unknown): string {
+  const code = error instanceof PortalApiError ? error.code : (error as { code?: string })?.code;
+  switch (code) {
+    case "relay_expired":
+      return "This sign-in request has expired. Return to the app and start again.";
+    case "relay_already_decided":
+      return "This request was already decided.";
+    case "relay_forbidden":
+      return "This signer can't send an approval request for this account.";
+    case "relay_invalid_redirect":
+      return "OAAth returned an unexpected redirect for this request. Please try again.";
+    default:
+      return message(error);
+  }
 }
 
 function requestMessage(error: unknown): string {
@@ -76,7 +207,7 @@ async function approveRequest(
   return portalApi.approvePending(view.request_id, artifact);
 }
 
-/** The popup step for a member: the request goes to the owner, the app waits. */
+/** The popup step for a member before sending: reviews the request without exposing an uncreated link. */
 export function AskOwner({
   transaction,
   detail,
@@ -94,7 +225,6 @@ export function AskOwner({
   onCancel: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => heading.current?.focus(), []);
@@ -104,11 +234,10 @@ export function AskOwner({
     try {
       await onAsk();
     } catch (failure) {
-      setError(message(failure));
+      setError(askMessage(failure));
       setBusy(false);
     }
   }
-  const url = requestUrl(transaction.transaction_id);
   return (
     <section aria-labelledby="ask-heading">
       <h1 id="ask-heading" ref={heading} tabIndex={-1}>
@@ -124,10 +253,9 @@ export function AskOwner({
         chains={detail.chains}
         expiresAt={detail.expires_at}
       />
-      <p className="quiet">Share this link with the owner after you send the request.</p>
-      <QrCode text={url} label="Request link QR code" />
-      <p className="mono link-url" id="request-url">
-        {url}
+      <p className="quiet">
+        Send this request to create a link you can share with the owner. They can also approve it in
+        OAAth Accounts.
       </p>
       <div className="actions">
         <SchematicAction
@@ -137,20 +265,7 @@ export function AskOwner({
           disabled={busy}
           onClick={ask}
         >
-          Send request to the owner
-        </SchematicAction>
-        <SchematicAction
-          type="button"
-          variant="secondary"
-          className="secondary"
-          onClick={() =>
-            navigator.clipboard.writeText(url).then(
-              () => setCopied(true),
-              () => setCopied(false),
-            )
-          }
-        >
-          {copied ? "Copied" : "Copy link"}
+          {busy ? "Sending request…" : "Send request to the owner"}
         </SchematicAction>
       </div>
       {error && (
@@ -159,6 +274,88 @@ export function AskOwner({
         </p>
       )}
       <CancelButton onCancel={onCancel} disabled={busy} />
+    </section>
+  );
+}
+
+const SENT_HEADING: Readonly<Record<PendingRequest["status"], string>> = {
+  pending: "Approval pending",
+  approved: "Approval complete",
+  rejected: "Request declined",
+  expired: "Request expired",
+};
+
+/** Shown only after the relay accepts `request_approval`: offers the live link/QR and named Return action. */
+export function RequestSent({
+  transaction,
+  status,
+  onReturn,
+  portalOrigin,
+}: {
+  transaction: PortalTransaction;
+  status: PendingRequest["status"];
+  onReturn: () => void;
+  portalOrigin?: string;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  useEffect(() => heading.current?.focus(), []);
+  const url = requestUrl(transaction.transaction_id, portalOrigin);
+  return (
+    <section aria-labelledby="ask-sent-heading">
+      <h1 id="ask-sent-heading" ref={heading} tabIndex={-1}>
+        {SENT_HEADING[status]}
+      </h1>
+      <p className="quiet" role="status">
+        {status === "pending" &&
+          `Request sent to the owner. Share this link so they can approve access for ${transaction.client_name}, or they can approve it in OAAth Accounts.`}
+        {status === "approved" &&
+          `The owner approved this request. Return to ${transaction.client_name} to continue.`}
+        {status === "rejected" &&
+          `The owner declined this request. Return to ${transaction.client_name} to continue.`}
+        {status === "expired" &&
+          `This request expired before the owner decided. Return to ${transaction.client_name} and start again.`}
+      </p>
+      {status === "pending" && (
+        <>
+          <QrCode text={url} label="Request link QR code" />
+          <p className="mono link-url" id="request-url">
+            {url}
+          </p>
+        </>
+      )}
+      <div className="actions">
+        <SchematicAction type="button" variant="primary" className="primary" onClick={onReturn}>
+          Return to {transaction.client_name}
+        </SchematicAction>
+        {status === "pending" && (
+          <SchematicAction
+            type="button"
+            variant="secondary"
+            className="secondary"
+            onClick={() =>
+              navigator.clipboard.writeText(url).then(
+                () => {
+                  setCopied(true);
+                  setCopyFailed(false);
+                },
+                () => {
+                  setCopied(false);
+                  setCopyFailed(true);
+                },
+              )
+            }
+          >
+            {copied ? "Copied" : "Copy link"}
+          </SchematicAction>
+        )}
+      </div>
+      {copyFailed && (
+        <p className="error" role="alert">
+          Couldn't copy automatically. Copy the link above manually.
+        </p>
+      )}
     </section>
   );
 }
