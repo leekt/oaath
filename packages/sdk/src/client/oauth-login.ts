@@ -77,7 +77,7 @@ export interface OaathLoginOptions {
  * Opens the issuer's authorization page somewhere other than a popup, for
  * example `chrome.identity.launchWebAuthFlow` in an extension worker, and
  * resolves with the URL the issuer redirected to (`redirectUri` plus the
- * authorization response). Rejecting means the user did not finish.
+ * authorization response). Rejecting ends the wait without an authorization result.
  */
 export type OaathAuthorizationLauncher = (authorizationUrl: string) => Promise<string>;
 
@@ -207,8 +207,8 @@ function authorizationResponse(
         finish(() =>
           reject(
             new OaathClientError(
-              "oaath_client_access_denied",
-              "the sign-in window was closed",
+              "oaath_client_authorization_interrupted",
+              "the authorization window closed before a result returned",
               "popup_closed",
             ),
           ),
@@ -292,10 +292,13 @@ export async function authorizeWithLauncher(
     try {
       redirect = await Promise.race([launch(url), expired]);
     } catch (cause) {
-      if (cause instanceof OaathClientError) throw cause;
-      return clientFail("oaath_client_access_denied", "the sign-in was not finished", null, null, {
-        cause,
-      });
+      if (cause instanceof OaathClientError && cause.code !== "oaath_client_access_denied")
+        throw cause;
+      return clientFail(
+        "oaath_client_authorization_interrupted",
+        "the launcher ended before a result returned",
+        "launcher_failed",
+      );
     } finally {
       clearTimeout(timer);
     }

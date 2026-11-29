@@ -3,6 +3,10 @@
 OAAth browser client and Kernel/ZeroDev runtime. See the
 [repository README](https://github.com/leekt/oaath#readme).
 
+Install with `npm install @oaath/sdk`. Start with [sign-in](#login-with-oaath)
+to identify a user, [Grants](#wallet-approved-grants) for repeatable scoped access,
+or [owner operations](#owner-operations) for approval of one exact action.
+
 | Entry | What it gives you |
 | --- | --- |
 | `@oaath/sdk` | `loginWithOAAth` / `completeOAAthLogin`, `createOAAth` (owner, `wallet` and `oauth` approvals), `requestOwnerOperationApproval`, `OaathClientError` |
@@ -137,10 +141,26 @@ an active member of (`{ address, role: "root" | "permission", status: "active" }
 from the id_token's `oaath_accounts`). A malformed entry refuses the login with
 `oaath_client_identity_invalid`. The signer proved control of its credential to OAAth
 and is a member of the account; login is identity, never authority. Failures are `OaathClientError` codes: `oaath_client_access_denied`
-(cancelled or closed), `oaath_client_popup_blocked`, `oaath_client_login_timeout`,
+(explicit denial), `oaath_client_authorization_interrupted` (no result),
+`oaath_client_popup_blocked`, `oaath_client_login_timeout`,
 `oaath_client_issuer_mismatch`, `oaath_client_state_mismatch`, and
 `oaath_client_identity_invalid`. The client is registered once with
 `POST {issuer}/oauth/clients`; see `examples/oauth-login`.
+
+A closed popup or failed launcher can leave an owner's transaction outcome
+unknown. Preserve the original attempt and check for its result before offering
+another send. Only a checked OAuth `access_denied` response reports a denial.
+
+Use `requestPermissionApproval` when you already own the proposed signer and
+policy and need the owner's approval. Use `openAuthorizationPopup` in the click
+handler when preparing the request takes time, then pass the opened window as
+`popup` to the approval method.
+
+`requestOwnerTransaction` asks a linked EOA wallet to review and send one exact
+transaction in the portal. It resolves only with the hash returned for that
+request. `portalWallet` exposes this route as a connected EIP-1193 wallet.
+`portalOwnerKey` provides a portal-backed key for signing an exact prepared
+smart-account owner operation.
 
 `requestOwnerOperationApproval({ issuer, clientId, redirectUri, request })` asks
 the account root to approve one owner operation in the same popup (or through
@@ -1055,7 +1075,7 @@ account state observed at bind time: after a counterfactual account's first
 operation deploys it, rebind before preparing the next operation, or EntryPoint
 rejects the stale factory evidence (`AA10 sender already constructed`).
 
-Gas values in the low-level Kernel helpers are caller-supplied decimal strings;
-bring them from your own estimation source. `createKernelReads` adapts any viem-style public client into the account
-read capability for every supported deployment, and `asViemUserOperation` maps a prepared operation into viem's
-shape for signing and submission.
+Gas values in the low-level Kernel helpers are caller-supplied decimal strings.
+Supply them from your estimation source. `createKernelReads` adapts a public
+client into account reads for each supported deployment, and
+`asCetaneUserOperation` maps a prepared operation into Cetane's submission shape.

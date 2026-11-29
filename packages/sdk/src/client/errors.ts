@@ -67,8 +67,10 @@ export type OaathClientErrorCode =
   | "oaath_client_submission_rejected"
   /** Observation could not conclude; retry observation, never submission. */
   | "oaath_client_observation_unavailable"
-  /** The user cancelled sign-in (OAuth `access_denied`) or closed its window. */
+  /** The checked OAuth response explicitly denied access. */
   | "oaath_client_access_denied"
+  /** Authorization ended without a response. The outcome may be unknown. */
+  | "oaath_client_authorization_interrupted"
   /** The browser blocked the sign-in popup; call login from a user gesture. */
   | "oaath_client_popup_blocked"
   /** Sign-in did not finish in time. */

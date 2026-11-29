@@ -143,7 +143,8 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * anything is awaited. Only the account root decides in the popup.
  *
  * Fails with `oaath_client_popup_blocked`; `oaath_client_access_denied` when
- * the user cancels or the root denies; `oaath_client_issuer_rejected` with
+ * the checked response denies access; `oaath_client_authorization_interrupted`
+ * when the flow ends without a result; `oaath_client_issuer_rejected` with
  * source `oauth_permission_pending` when a member's request awaits the root,
  * or without it when the issuer refuses; and `oaath_client_state_conflict`
  * with source `oauth_grant_mismatch` for any approval other than the one asked.
