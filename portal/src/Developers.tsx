@@ -57,7 +57,7 @@ export function Developers() {
     return (
       <Frame>
         <header className="client">
-          <p className="context-title">Developer console</p>
+          <h1 className="context-title">Developer console</h1>
           <p>Connect your app to OAAth.</p>
           <p className="quiet">
             Create a client ID and manage your app's callback URLs. Your apps belong to the signer
@@ -65,7 +65,7 @@ export function Developers() {
           </p>
           <a href="/">Back to OAAth</a>
         </header>
-        <SignerStep onChosen={choose} />
+        <SignerStep headingLevel={2} onChosen={choose} />
       </Frame>
     );
 

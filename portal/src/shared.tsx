@@ -58,9 +58,11 @@ export function message(error: unknown): string {
 }
 
 export function SignerStep({
+  headingLevel = 1,
   onChosen,
   onCancel,
 }: {
+  headingLevel?: 1 | 2;
   onChosen: (signer: RememberedSigner) => void;
   /** Present inside an app's sign-in; a portal page has no app to return to. */
   onCancel?: () => void;
@@ -78,6 +80,7 @@ export function SignerStep({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const Heading = headingLevel === 2 ? "h2" : "h1";
 
   useEffect(() => {
     if (panel === "methods" && returnFocus.current) {
@@ -88,7 +91,7 @@ export function SignerStep({
             ? passkeyButton
             : addButton;
       target.current?.focus();
-    } else heading.current?.focus();
+    } else if (panel !== "methods") heading.current?.focus();
   }, [panel]);
   useEffect(() => {
     const stop = watchWallets(setWallets);
@@ -178,7 +181,7 @@ export function SignerStep({
             <ArrowLeft size={16} aria-hidden="true" /> Back
           </Button>
         )}
-        <h1 id="signer-heading" ref={heading} tabIndex={-1}>
+        <Heading id="signer-heading" ref={heading} tabIndex={-1}>
           {panel === "wallets"
             ? "Choose your wallet"
             : panel === "passkeys"
@@ -186,7 +189,7 @@ export function SignerStep({
               : panel === "add"
                 ? "Add a signer"
                 : "How would you like to sign in?"}
-        </h1>
+        </Heading>
         <p className="quiet">Your passkey or wallet confirms it's you. This approves nothing.</p>
         {panel === "methods" && (
           <>

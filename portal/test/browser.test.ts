@@ -698,6 +698,37 @@ describe("portal in Chrome", () => {
     await page.close();
   });
 
+  it("gives portal entry and authorization errors a first-tab exit to OAAth", async () => {
+    const page = await browser.newPage();
+    try {
+      for (const [path, title, captureName] of [
+        ["/accounts", "Manage your accounts", "account-entry"],
+        ["/developers", "Developer console", "developer-entry"],
+        [
+          "/authorize?return_to=https://invalid.example",
+          "This sign-in link is incomplete",
+          "incomplete-auth",
+        ],
+      ] as const) {
+        await page.goto(`${origin}${path}`);
+        await page.waitForSelector("main h1");
+        expect(
+          await page.$$eval("main h1", (nodes) => nodes.map((node) => node.textContent)),
+        ).toEqual([title]);
+        await page.keyboard.press("Tab");
+        expect(await page.evaluate(() => document.activeElement?.textContent)).toBe(
+          "Back to OAAth",
+        );
+        expect(await page.evaluate(() => document.activeElement?.getAttribute("href"))).toBe("/");
+        await capture(page, captureName);
+      }
+      await Promise.all([page.waitForNavigation(), page.keyboard.press("Enter")]);
+      expect(page.url()).toBe(`${origin}/`);
+    } finally {
+      await page.close();
+    }
+  });
+
   it("always shows the signer screen, then creates an account and returns to the dapp", async () => {
     const page = await openPortal([WALLET_SIGNER]);
     expect(await page.$eval("#signer-heading", (node) => node.textContent)).toBe(
