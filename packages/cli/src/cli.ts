@@ -43,8 +43,13 @@ async function main(): Promise<void> {
         help: { type: "boolean", short: "h" },
       },
     });
-  } catch {
-    console.error(HELP);
+  } catch (error) {
+    const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+    console.error(
+      code === "ERR_PARSE_ARGS_UNKNOWN_OPTION"
+        ? "Unknown option. Run oaath --help to see the supported options."
+        : "Invalid option value. Run oaath --help to see which options need a value.",
+    );
     process.exitCode = 2;
     return;
   }
@@ -71,7 +76,11 @@ async function main(): Promise<void> {
   const url =
     typeof values.rpc === "string" ? values.rpc : deploying ? undefined : PUBLIC_RPCS[chainId];
   if (!url) {
-    console.error("Supply --rpc <url>; deployment always requires an explicit endpoint.");
+    console.error(
+      deploying
+        ? "deploy-runtime requires an explicit endpoint. Supply --rpc <url>."
+        : "doctor has no default RPC for this chain. Supply --rpc <url>.",
+    );
     process.exitCode = 2;
     return;
   }
