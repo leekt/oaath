@@ -206,7 +206,6 @@ function Authorize({ transactionId }: { transactionId: string }) {
     portalApi.transaction(transactionId).then(
       async (loaded) => {
         if (!active) return;
-        setTransaction(loaded);
         const initial = boundStep(loaded) ?? { name: "signer" };
         if (hasPendingRequestHint(transactionId)) {
           const recovered = await recoverApprovalRequest({
@@ -215,6 +214,7 @@ function Authorize({ transactionId }: { transactionId: string }) {
           });
           if (!active) return;
           if (recovered) {
+            setTransaction(loaded);
             setStep({
               name: "requested",
               redirect: recovered.redirect,
@@ -223,8 +223,12 @@ function Authorize({ transactionId }: { transactionId: string }) {
             });
             return;
           }
-          clearPendingRequestHint(transactionId);
+          setFailure(
+            "This approval request was sent, but its status couldn't be read. Reload to check it again.",
+          );
+          return;
         }
+        setTransaction(loaded);
         setStep(initial);
       },
       (error: unknown) => {

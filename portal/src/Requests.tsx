@@ -96,7 +96,12 @@ export async function recoverApprovalRequest({
       api.pendingRequest(transactionId),
       api.redirect(transactionId),
     ]);
-    if (!isAcceptedRequestRedirect(recovered.redirect, redirectOrigin)) return null;
+    if (
+      pending.request_id !== transactionId ||
+      pending.redirect_origin !== redirectOrigin ||
+      !isAcceptedRequestRedirect(recovered.redirect, redirectOrigin)
+    )
+      return null;
     return { redirect: recovered.redirect, status: pending.status };
   } catch {
     return null;
@@ -309,7 +314,7 @@ export function RequestSent({
       </h1>
       <p className="quiet" role="status">
         {status === "pending" &&
-          `Request sent to the owner. Share this link so they can approve access for ${transaction.client_name}, or they can approve it in OAAth Accounts.`}
+          `The request is ready for the owner. Share this link so they can approve access for ${transaction.client_name}. They can also find it in OAAth Accounts.`}
         {status === "approved" &&
           `The owner approved this request. Return to ${transaction.client_name} to continue.`}
         {status === "rejected" &&
@@ -334,18 +339,16 @@ export function RequestSent({
             type="button"
             variant="secondary"
             className="secondary"
-            onClick={() =>
-              navigator.clipboard.writeText(url).then(
-                () => {
-                  setCopied(true);
-                  setCopyFailed(false);
-                },
-                () => {
-                  setCopied(false);
-                  setCopyFailed(true);
-                },
-              )
-            }
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(url);
+                setCopied(true);
+                setCopyFailed(false);
+              } catch {
+                setCopied(false);
+                setCopyFailed(true);
+              }
+            }}
           >
             {copied ? "Copied" : "Copy link"}
           </SchematicAction>
