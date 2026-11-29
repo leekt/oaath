@@ -11,7 +11,7 @@ import {
   encodeKernelPermissionUninstallCalls,
 } from "@oaath/protocol";
 import { ECDSA_VALIDATOR, kernelKey } from "@oaath/sdk/kernel";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type PortalAccount, PortalApiError, portalApi, type RevocationView } from "./api.js";
 import { reviewedOperation, signOperation } from "./operation-signing.js";
 import { RootSigningError } from "./root-signing.js";
@@ -19,9 +19,9 @@ import { Button as SchematicAction, Input as SchematicInput } from "./schematic/
 import { message } from "./shared.js";
 import { type RememberedSigner, shortAddress } from "./signers.js";
 
-const POLL_MS = 3_000;
+export const REVOCATION_POLL_MS = 3_000;
 /** Status reads while an operation is on its way; each may spend one bundler request. */
-const MAX_POLLS = 20;
+export const REVOCATION_MAX_POLLS = 20;
 
 const STATUS: Readonly<Record<RevocationView["status"], string>> = {
   not_installed: "Not installed on chain: nothing to revoke.",
@@ -32,6 +32,108 @@ const STATUS: Readonly<Record<RevocationView["status"], string>> = {
   finalized: "Revoked on chain.",
   failed: "The revocation did not go through.",
 };
+
+export function isObservableRevocationStatus(status: RevocationView["status"]): boolean {
+  return status === "submitted" || status === "delivered" || status === "included";
+}
+
+export interface RevocationObservationState {
+  readonly view: RevocationView | null;
+  readonly polls: number;
+  readonly checking: boolean;
+  readonly error: string | null;
+}
+
+export const INITIAL_REVOCATION_OBSERVATION: RevocationObservationState = {
+  view: null,
+  polls: 0,
+  checking: true,
+  error: null,
+};
+
+export function beginRevocationCheck(
+  state: RevocationObservationState,
+  automatic: boolean,
+): RevocationObservationState {
+  return {
+    ...state,
+    checking: true,
+    error: null,
+    polls: automatic ? state.polls : 0,
+  };
+}
+
+export function finishRevocationCheck(
+  state: RevocationObservationState,
+  view: RevocationView,
+  automatic: boolean,
+): RevocationObservationState {
+  return {
+    view,
+    checking: false,
+    error: null,
+    polls: automatic ? state.polls + 1 : 0,
+  };
+}
+
+export function failRevocationCheck(
+  state: RevocationObservationState,
+  errorMessage: string,
+): RevocationObservationState {
+  return {
+    ...state,
+    checking: false,
+    error: errorMessage,
+  };
+}
+
+export function revocationObservationView(state: RevocationObservationState): {
+  readonly statusLine: string;
+  readonly pausedNotice: string | null;
+  readonly canCheckStatus: boolean;
+  readonly shouldSchedulePoll: boolean;
+} {
+  const observable = state.view !== null && isObservableRevocationStatus(state.view.status);
+  const pollLimitReached = observable && state.polls >= REVOCATION_MAX_POLLS;
+  const failedRead = state.error !== null && !state.checking;
+  const shouldSchedulePoll =
+    observable && !state.checking && !failedRead && state.polls < REVOCATION_MAX_POLLS;
+  const canCheckStatus =
+    !state.checking && (pollLimitReached || (failedRead && (state.view === null || observable)));
+  const statusLine = state.view
+    ? state.view.status === "not_installed" && state.view.action === "invalidate"
+      ? "Not installed, but its approval could still install it."
+      : STATUS[state.view.status]
+    : state.checking
+      ? "Checking on chain…"
+      : "Status unavailable.";
+  const pausedNotice = pollLimitReached
+    ? "Automatic checks paused; revocation is still in progress."
+    : observable && failedRead
+      ? "Automatic checks paused because status couldn't be read. Revocation may still be in progress."
+      : null;
+  return { statusLine, pausedNotice, canCheckStatus, shouldSchedulePoll };
+}
+
+/** Read-only status fetch used for initial load, bounded auto-polls, and manual Check status. */
+export async function runReadOnlyRevocationCheck({
+  grantId,
+  state,
+  readRevocation = portalApi.revocation,
+  automatic = false,
+}: {
+  grantId: string;
+  state: RevocationObservationState;
+  readRevocation?: (id: string) => Promise<RevocationView>;
+  automatic?: boolean;
+}): Promise<RevocationObservationState> {
+  const started = beginRevocationCheck(state, automatic);
+  try {
+    return finishRevocationCheck(started, await readRevocation(grantId), automatic);
+  } catch (cause) {
+    return failRevocationCheck(started, failure(cause));
+  }
+}
 
 function failure(error: unknown): string {
   const code =
@@ -54,6 +156,47 @@ function failure(error: unknown): string {
   }
 }
 
+export function RevocationStatusDisplay({
+  grantId,
+  state,
+  busy,
+  onCheckStatus,
+}: {
+  grantId: string;
+  state: RevocationObservationState;
+  busy: boolean;
+  onCheckStatus: () => void;
+}) {
+  const derived = revocationObservationView(state);
+  return (
+    <>
+      <p
+        className="ds-choice-description"
+        aria-live="polite"
+        data-revocation={state.view?.status ?? ""}
+      >
+        Grant <span className="mono">{shortAddress(grantId)}</span>: {derived.statusLine}
+      </p>
+      {derived.pausedNotice && (
+        <p className="ds-choice-description" role="status">
+          {derived.pausedNotice}
+        </p>
+      )}
+      {derived.canCheckStatus && (
+        <SchematicAction
+          type="button"
+          variant="secondary"
+          className="secondary"
+          disabled={busy || state.checking}
+          onClick={onCheckStatus}
+        >
+          Check status
+        </SchematicAction>
+      )}
+    </>
+  );
+}
+
 /** One grant's on-chain revocation: its status, and the root's one signature. */
 export function RevokeOnChain({
   grantId,
@@ -64,35 +207,53 @@ export function RevokeOnChain({
   account: PortalAccount;
   signer: RememberedSigner;
 }) {
-  const [view, setView] = useState<RevocationView | null>(null);
+  const [observation, setObservation] = useState<RevocationObservationState>(
+    INITIAL_REVOCATION_OBSERVATION,
+  );
   const [confirming, setConfirming] = useState(false);
   /** For a dapp-delivered revocation: OAAth submits it now as well. */
   const [submitFromOaath, setSubmitFromOaath] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [polls, setPolls] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [signError, setSignError] = useState<string | null>(null);
+  const requestSeq = useRef(0);
 
   const load = useCallback(
-    () => portalApi.revocation(grantId).then(setView, (cause: unknown) => setError(failure(cause))),
+    (automatic: boolean) => {
+      const seq = requestSeq.current + 1;
+      requestSeq.current = seq;
+      setSignError(null);
+      setObservation((current) => beginRevocationCheck(current, automatic));
+      portalApi.revocation(grantId).then(
+        (loaded) => {
+          if (requestSeq.current !== seq) return;
+          setObservation((current) => finishRevocationCheck(current, loaded, automatic));
+        },
+        (cause: unknown) => {
+          if (requestSeq.current !== seq) return;
+          setObservation((current) => failRevocationCheck(current, failure(cause)));
+        },
+      );
+    },
     [grantId],
   );
   useEffect(() => {
-    load();
+    setObservation(INITIAL_REVOCATION_OBSERVATION);
+    load(false);
+    return () => {
+      requestSeq.current += 1;
+    };
   }, [load]);
+
   // Bounded polling while the operation travels.
   useEffect(() => {
-    if (!view || !["submitted", "delivered", "included"].includes(view.status)) return;
-    if (polls >= MAX_POLLS) return;
-    const timer = setTimeout(() => {
-      setPolls((count) => count + 1);
-      load();
-    }, POLL_MS);
+    if (busy || !revocationObservationView(observation).shouldSchedulePoll) return;
+    const timer = setTimeout(() => load(true), REVOCATION_POLL_MS);
     return () => clearTimeout(timer);
-  }, [view, polls, load]);
+  }, [busy, observation, load]);
 
   async function revoke() {
     setBusy(true);
-    setError(null);
+    setSignError(null);
     try {
       const estimation = kernelKey({
         credential: signer.profile,
@@ -100,7 +261,8 @@ export function RevokeOnChain({
       }).dummySignature;
       const prepared = await portalApi.prepareRevocation(grantId, estimation);
       if (prepared.status !== "pending_signature" || !prepared.request || !prepared.action) {
-        setView(prepared);
+        requestSeq.current += 1;
+        setObservation((current) => finishRevocationCheck(current, prepared, false));
       } else {
         const request = reviewedOperation({ request: prepared.request, signer, account });
         const expected =
@@ -118,29 +280,30 @@ export function RevokeOnChain({
         if (JSON.stringify(request.calls) !== JSON.stringify(expected))
           throw new RootSigningError("calls-mismatch");
         const signature = await signOperation(request, signer);
-        setView(await portalApi.signRevocation(grantId, signature, submitFromOaath));
-        setPolls(0);
+        const signed = await portalApi.signRevocation(grantId, signature, submitFromOaath);
+        requestSeq.current += 1;
+        setObservation((current) => finishRevocationCheck(current, signed, false));
       }
     } catch (cause) {
-      setError(failure(cause));
+      setSignError(failure(cause));
     }
     setConfirming(false);
     setBusy(false);
   }
 
+  const view = observation.view;
+  const error = signError ?? observation.error;
   const actionable =
     view?.status === "pending_signature" ||
     (view?.status === "not_installed" && view.action === "invalidate");
   return (
     <div className="member-actions">
-      <p className="ds-choice-description" aria-live="polite" data-revocation={view?.status ?? ""}>
-        Grant <span className="mono">{shortAddress(grantId)}</span>:{" "}
-        {view
-          ? view.status === "not_installed" && view.action === "invalidate"
-            ? "Not installed, but its approval could still install it."
-            : STATUS[view.status]
-          : "Checking on chain…"}
-      </p>
+      <RevocationStatusDisplay
+        grantId={grantId}
+        state={observation}
+        busy={busy}
+        onCheckStatus={() => load(false)}
+      />
       {actionable && !confirming && (
         <SchematicAction
           type="button"

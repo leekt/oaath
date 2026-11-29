@@ -27,6 +27,7 @@ import type {
   DecisionRequest,
   GrantDetail,
   IdentifiedSigner,
+  MembersResponse,
   PendingRequest,
   PolicyTemplate,
   PortalAccount,
@@ -35,6 +36,7 @@ import type {
   PrepareGrantResponse,
   RedirectResponse,
   RegisterSignerResponse,
+  RevocationView,
   SignerAccountsResponse,
   SignInResponse,
 } from "../src/api.js";
@@ -80,6 +82,8 @@ const pendingRequests = new Map<
   string,
   { readonly redirect: string; readonly view: PendingRequest }
 >();
+let revocationSequence: (RevocationView | StubResponse)[] = [];
+let revocationMemberEnabled = false;
 
 class StubResponse {
   readonly status: number;
@@ -329,6 +333,49 @@ async function stubRelay(path: string, method: string, body: unknown) {
   if (link?.[1] && method === "GET") return portalLink(link[1]);
   if (path === `/portal/accounts/${ROOT_ACCOUNT.account_id}/policies` && method === "GET")
     return { policies: [PAYMENTS] };
+  if (path === `/portal/accounts/${ROOT_ACCOUNT.account_id}/requests` && method === "GET")
+    return { requests: [] };
+  if (path === `/portal/accounts/${ROOT_ACCOUNT.account_id}/members` && method === "GET")
+    return {
+      members: [
+        {
+          signer_id: GRANT_SIGNER.signer_id,
+          kind: GRANT_SIGNER.profile.kind,
+          profile: GRANT_SIGNER.profile,
+          role: "root",
+          link_id: null,
+          label: null,
+          grant_id: null,
+          joined_at: NOW,
+          status: "active",
+          suspended_at: null,
+        },
+        ...(revocationMemberEnabled
+          ? [
+              {
+                signer_id: "signer-suspended-dapp",
+                kind: "ecdsa" as const,
+                profile: {
+                  version: "oaath.owner-credential-profile/v1" as const,
+                  kind: "ecdsa" as const,
+                  address: `0x${"d9".repeat(20)}` as const,
+                },
+                role: "permission" as const,
+                link_id: null,
+                label: "Suspended Dapp",
+                grant_id: "grant-revocation-observe",
+                joined_at: NOW,
+                status: "suspended" as const,
+                suspended_at: NOW,
+              },
+            ]
+          : []),
+      ],
+    } satisfies MembersResponse;
+  if (path === "/portal/grants/grant-revocation-observe/revocation" && method === "GET") {
+    const next = revocationSequence.length > 1 ? revocationSequence.shift() : revocationSequence[0];
+    return next ?? null;
+  }
   // A relay that prepares the dapp's grant instead of the member's.
   if (path === "/portal/links/link-template/prepare" && method === "POST")
     return grantPreparation(ROOT_ACCOUNT);
@@ -1214,6 +1261,105 @@ describe("portal in Chrome", () => {
     expect(await walletMethods(page)).not.toContain("eth_signTypedData_v4");
     expect(calls.slice(before).some((call) => call.path.endsWith("/approve"))).toBe(false);
     await page.close();
+  });
+
+  it("pauses bounded on-chain revocation polling and resumes read-only with Check status without signing or submitting", async () => {
+    calls.length = 0;
+    revocationMemberEnabled = true;
+    const makeView = (status: RevocationView["status"]): RevocationView => ({
+      grant_id: "grant-revocation-observe",
+      status,
+      delivery: "relay",
+      action: null,
+      install_nonce: "1",
+      relay_submits: true,
+      packages: [],
+      request: null,
+      user_operation_hash: `0x${"aa".repeat(32)}`,
+      transaction_hash:
+        status === "included" || status === "finalized" ? `0x${"bb".repeat(32)}` : null,
+    });
+    // 1 initial unavailable error -> manual Check status -> 21 included reads (1 manual + 20 auto polls) -> paused -> manual Check status -> finalized.
+    revocationSequence = [
+      new StubResponse(503, { error: { code: "relay_chain_unavailable" } }),
+      ...Array.from({ length: 21 }, () => makeView("included")),
+      makeView("finalized"),
+    ];
+    try {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 390, height: 844 });
+      await installWallet(page);
+      await page.evaluateOnNewDocument(
+        (signers: string) => {
+          localStorage.setItem("oaath.portal.signers/v1", signers);
+          const original = window.setTimeout.bind(window);
+          window.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) =>
+            original(fn, delay === 3000 ? 5 : delay, ...args)) as typeof window.setTimeout;
+        },
+        JSON.stringify([GRANT_SIGNER]),
+      );
+      await page.goto(`${origin}/accounts`);
+      await page.locator("#wallet-method").click();
+      await clickText(page, "Test Wallet");
+      await clickText(page, "0xabab…abab");
+      await page.waitForSelector("::-p-text(Status unavailable.)");
+      expect(await page.$("::-p-text(Check status)")).not.toBeNull();
+
+      // First manual Check status recovers from initial unavailable into included, then hits MAX_POLLS=20.
+      await clickText(page, "Check status");
+      await page.waitForSelector(
+        "::-p-text(Automatic checks paused; revocation is still in progress.)",
+      );
+      const readsBeforeManual = calls.filter(
+        (call) => call.path === "/portal/grants/grant-revocation-observe/revocation",
+      ).length;
+      expect(readsBeforeManual).toBe(22);
+
+      // Second manual Check status observes finalized and stops polling without signing or submitting.
+      await clickText(page, "Check status");
+      await page.waitForSelector("[data-revocation='finalized']");
+      expect(await page.$("::-p-text(Check status)")).toBeNull();
+      expect(calls.some((call) => call.path.endsWith("/revocation/prepare"))).toBe(false);
+      expect(calls.some((call) => call.path.endsWith("/revocation/sign"))).toBe(false);
+      expect(await walletMethods(page)).toEqual(["eth_requestAccounts", "personal_sign"]);
+      await page.close();
+
+      // Mid-observation status read failure keeps last status, pauses polling, and lets Check status observe terminal failed.
+      calls.length = 0;
+      revocationSequence = [
+        makeView("included"),
+        new StubResponse(503, { error: { code: "relay_chain_unavailable" } }),
+        makeView("failed"),
+      ];
+      const failPage = await browser.newPage();
+      await failPage.setViewport({ width: 390, height: 844 });
+      await installWallet(failPage);
+      await failPage.evaluateOnNewDocument(
+        (signers: string) => {
+          localStorage.setItem("oaath.portal.signers/v1", signers);
+          const original = window.setTimeout.bind(window);
+          window.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) =>
+            original(fn, delay === 3000 ? 5 : delay, ...args)) as typeof window.setTimeout;
+        },
+        JSON.stringify([GRANT_SIGNER]),
+      );
+      await failPage.goto(`${origin}/accounts?account=${ROOT_ACCOUNT.address}`);
+      await failPage.locator("#wallet-method").click();
+      await clickText(failPage, "Test Wallet");
+      await failPage.waitForSelector(
+        "::-p-text(Automatic checks paused because status couldn't be read. Revocation may still be in progress.)",
+      );
+      expect(await failPage.$("[data-revocation='included']")).not.toBeNull();
+      await clickText(failPage, "Check status");
+      await failPage.waitForSelector("[data-revocation='failed']");
+      expect(await failPage.$("::-p-text(Check status)")).toBeNull();
+      expect(calls.some((call) => call.path.endsWith("/revocation/prepare"))).toBe(false);
+      expect(calls.some((call) => call.path.endsWith("/revocation/sign"))).toBe(false);
+      await failPage.close();
+    } finally {
+      revocationMemberEnabled = false;
+      revocationSequence = [];
+    }
   });
 });
 
