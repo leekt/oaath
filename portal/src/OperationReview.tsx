@@ -1,5 +1,5 @@
 /**
- * Owner-operation review: the exact transaction a dapp asks the account's root
+ * Owner-operation review: the exact operation a dapp asks the account's root
  * to sign. Everything shown comes from the request the portal re-captured and
  * bound to the chosen account; the one signature is over its UserOperation hash.
  *
@@ -26,7 +26,7 @@ function failure(error: unknown): string {
   switch (error instanceof RootSigningError ? error.code : (error as { code?: string })?.code) {
     case "request-mismatch":
     case "request-invalid":
-      return "This transaction is not for this account and its owner, so OAAth will not sign it.";
+      return "OAAth couldn't verify this operation for the account and owner.";
     case "wallet-unavailable":
       return "Your wallet is not available in this browser. Open it and try again.";
     case "wallet-account-mismatch":
@@ -104,11 +104,11 @@ export function OperationReview({
   return (
     <section aria-labelledby="operation-heading">
       <h1 id="operation-heading" ref={heading} tabIndex={-1}>
-        Review transaction
+        Review account operation
       </h1>
       <p className="quiet">
         {clientName} asks your account <span className="mono">{shortAddress(account.address)}</span>{" "}
-        to make this exact transaction.
+        to carry out this exact operation.
       </p>
       {request && operation && (
         <dl className="review">
@@ -142,10 +142,10 @@ export function OperationReview({
           {operation.factory !== null && (
             <>
               <dt>Account</dt>
-              <dd>Deployed by this transaction</dd>
+              <dd>Deployed by this operation</dd>
             </>
           )}
-          <dt>Transaction hash</dt>
+          <dt>UserOperation hash</dt>
           <dd className="mono" title={request.userOperationHash}>
             {shortAddress(request.userOperationHash)}
           </dd>
@@ -153,8 +153,8 @@ export function OperationReview({
       )}
       {request && (
         <p className="notice">
-          Approving asks {signer.label} for one signature over this one transaction. {clientName}{" "}
-          submits it; it cannot be changed after you sign, and it grants nothing else.
+          Signing with {signer.label} approves only this operation. {clientName} submits it with the
+          calls and limits shown.
         </p>
       )}
       <div className="actions">
