@@ -1,6 +1,6 @@
 {
   "name": "@oaath/automation",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "description": "Declarative OAAth automations: the definition schema and the automation service client.",
   "type": "module",
   "sideEffects": false,

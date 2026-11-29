@@ -1,5 +1,14 @@
 # @oaath/testing
 
+## 0.3.14
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies [c8846d5]
+  - @oaath/sdk@0.3.14
+  - @oaath/protocol@0.3.14
+
 ## 0.3.13
 
 ### Patch Changes

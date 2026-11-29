@@ -1,5 +1,11 @@
 # @oaath/automation
 
+## 0.3.14
+
+### Patch Changes
+
+- @oaath/protocol@0.3.14
+
 ## 0.3.13
 
 ### Patch Changes
