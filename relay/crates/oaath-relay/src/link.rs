@@ -741,6 +741,7 @@ pub struct Member {
 #[derive(Debug, Serialize)]
 pub struct Members {
     pub members: Vec<Member>,
+    pub revocation_grant_ids: Vec<String>,
 }
 
 async fn root_account(
@@ -793,7 +794,11 @@ pub async fn list_members(
                 suspended_at: membership.suspended_at.map(|at| at / 1_000),
             });
         }
-        Ok(Members { members })
+        let revocation_grant_ids = transaction.list_invalidated_grants(account_id).await?;
+        Ok(Members {
+            members,
+            revocation_grant_ids,
+        })
     }
     .await;
     settle(transaction, result).await

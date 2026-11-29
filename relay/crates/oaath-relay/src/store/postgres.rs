@@ -881,6 +881,25 @@ impl RelayTransaction for PostgresTransaction {
         .await
     }
 
+    async fn list_invalidated_grants(&mut self, account_id: &str) -> RelayResult<Vec<String>> {
+        let rows = sqlx::query(
+            "SELECT i.grant_id, i.record_version, i.client_id, i.capability_hash, i.invalidated_at \
+             FROM oaath_relay_capability_invalidation_v1 i \
+             JOIN oaath_relay_authorization_request_v1 r \
+               ON r.request_id = i.grant_id AND r.client_id = i.client_id \
+             JOIN oaath_relay_authorization_decision_v1 d ON d.request_id = r.request_id \
+             WHERE r.subject = $1 AND d.outcome = 'approved' \
+             ORDER BY i.grant_id COLLATE \"C\"",
+        )
+        .bind(account_id)
+        .fetch_all(&mut *self.transaction)
+        .await
+        .map_err(|_| RelayErrorCode::StoreUnavailable)?;
+        rows.iter()
+            .map(|row| invalidation_record(row).map(|record| record.grant_id))
+            .collect()
+    }
+
     async fn insert_capability_invalidation(
         &mut self,
         record: &CapabilityInvalidationRecord,

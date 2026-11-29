@@ -84,6 +84,8 @@ pub trait RelayTransaction: Send {
         &mut self,
         grant_id: &str,
     ) -> RelayResult<Option<CapabilityInvalidationRecord>>;
+    /// Invalidated approvals for the account named by the stored grant request.
+    async fn list_invalidated_grants(&mut self, account_id: &str) -> RelayResult<Vec<String>>;
     /// `false` when the Grant's capability is already invalidated.
     async fn insert_capability_invalidation(
         &mut self,

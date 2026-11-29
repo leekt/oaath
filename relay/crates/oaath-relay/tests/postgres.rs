@@ -1413,6 +1413,41 @@ async fn keeps_a_member_grant_request_pending_across_restarts() {
 }
 
 #[tokio::test]
+async fn keeps_a_removed_members_grant_visible_after_a_restart() {
+    use support::revocation::template_grant;
+
+    let Some(url) = database() else { return };
+    let fixture = Fixture::create(url).await;
+    let clock = TestClock::new();
+    let h = fixture.process(clock.clone()).await;
+    let granted = template_grant(&h).await;
+    let account_id = text(&granted.account, "account_id");
+    let members_path = format!("/portal/accounts/{account_id}/members");
+    let listing = || portal_call("GET", &members_path, Some(&granted.cookie), None);
+
+    assert_eq!(
+        h.send(listing()).await.ok(200)["revocation_grant_ids"],
+        json!([])
+    );
+    h.send(portal_call(
+        "DELETE",
+        &format!("{members_path}/{}", granted.member_id),
+        Some(&granted.cookie),
+        None,
+    ))
+    .await
+    .ok(200);
+    shutdown(h).await;
+
+    let h = fixture.process(clock).await;
+    let listing = h.send(listing()).await;
+    let members = listing.ok(200);
+    assert_eq!(members["revocation_grant_ids"], json!([granted.grant_id]));
+    assert_eq!(members["members"].as_array().unwrap().len(), 1);
+    shutdown(h).await;
+}
+
+#[tokio::test]
 async fn a_submitted_revocation_is_observed_after_a_restart_and_never_resubmitted() {
     use support::revocation::*;
     let Some(url) = database() else { return };
