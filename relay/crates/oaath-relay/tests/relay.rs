@@ -356,6 +356,7 @@ ambiguous_transaction! {
     insert_authorization_code(r: &records::AuthorizationCodeRecord) -> RelayResult<bool>;
     consume_authorization_code(id: &str, at: u64) -> RelayResult<bool>;
     lock_capability_invalidation(id: &str) -> RelayResult<Option<records::CapabilityInvalidationRecord>>;
+    list_invalidated_grants(account_id: &str) -> RelayResult<Vec<String>>;
     insert_capability_invalidation(r: &records::CapabilityInvalidationRecord) -> RelayResult<bool>;
     lock_encrypted_artifact(id: &str) -> RelayResult<Option<records::EncryptedArtifactRecord>>;
     lock_encrypted_artifact_by_request_id(id: &str) -> RelayResult<Option<records::EncryptedArtifactRecord>>;
