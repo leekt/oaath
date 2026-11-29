@@ -2530,7 +2530,11 @@ describe("revoking an invalidated grant on chain", () => {
       // The root removes the dapp's signer, then signs the uninstall; the relay keeps it.
       const members = (
         await relayCall(`/portal/accounts/${account.account_id}/members`, root.cookie)
-      ).json as { members: { signer_id: string; grant_id: string | null }[] };
+      ).json as {
+        members: { signer_id: string; grant_id: string | null }[];
+        revocation_grant_ids: string[];
+      };
+      expect(members.revocation_grant_ids).not.toContain(grantId);
       const dappSigner = members.members.find((member) => member.grant_id === grantId);
       if (!dappSigner) throw new Error("no dapp signer");
       // Exercise the real owner UI: sign in, remove the member, and review the
@@ -2546,6 +2550,10 @@ describe("revoking an invalidated grant on chain", () => {
       await click(ui, "button[aria-label^='Remove ']");
       await click(ui, "::-p-text(Confirm removal)");
       const action = installed ? "Revoke on chain" : "Invalidate on chain";
+      await ui.waitForSelector(`button::-p-text(${action})`);
+      // Recreate portal state from the account and the relay's invalidation.
+      await ui.reload({ waitUntil: "domcontentloaded" });
+      await signInWithRememberedWallet(ui);
       await ui.waitForSelector(`button::-p-text(${action})`);
       const methods = () =>
         ui.evaluate(() => (window as unknown as { walletMethods: string[] }).walletMethods);

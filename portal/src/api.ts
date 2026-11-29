@@ -258,6 +258,7 @@ export interface PortalMember {
 }
 export interface MembersResponse {
   readonly members: readonly PortalMember[];
+  readonly revocation_grant_ids: readonly string[];
 }
 
 /** A template's policy: a GrantPolicy without its validity window. */

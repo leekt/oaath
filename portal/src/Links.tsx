@@ -526,15 +526,17 @@ function Members({ account, signer }: { account: PortalAccount; signer: Remember
     readonly action: MemberAction;
   } | null>(null);
   const [assigning, setAssigning] = useState<Readonly<Record<string, string>>>({});
-  /** Grants cut off here this visit (a removed member is no longer listed). */
-  const [cutOff, setCutOff] = useState<readonly string[]>([]);
+  const [revocationGrantIds, setRevocationGrantIds] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
       portalApi.members(accountId).then(
-        (response) => setMembers(response.members),
+        (response) => {
+          setMembers(response.members);
+          setRevocationGrantIds(response.revocation_grant_ids);
+        },
         (failure: unknown) => setError(linkMessage(failure)),
       ),
     [accountId],
@@ -561,15 +563,11 @@ function Members({ account, signer }: { account: PortalAccount; signer: Remember
   }
 
   function act(member: PortalMember, action: MemberAction) {
-    const grantIds = (members ?? []).flatMap((row) =>
-      row.signer_id === member.signer_id && row.grant_id !== null ? [row.grant_id] : [],
-    );
-    return run(async () => {
-      await (action === "remove"
+    return run(() =>
+      action === "remove"
         ? portalApi.removeMember(accountId, member.signer_id)
-        : portalApi.setMemberStatus(accountId, member.signer_id, action));
-      if (action !== "restore") setCutOff((current) => [...new Set([...current, ...grantIds])]);
-    });
+        : portalApi.setMemberStatus(accountId, member.signer_id, action),
+    );
   }
 
   /** A fresh grant from a template: the owner signs the member's enable once. */
@@ -720,18 +718,7 @@ function Members({ account, signer }: { account: PortalAccount; signer: Remember
           </p>
         )}
       </section>
-      <RevocationList
-        grantIds={[
-          ...new Set([
-            ...cutOff,
-            ...(members ?? []).flatMap((row) =>
-              row.status === "suspended" && row.grant_id !== null ? [row.grant_id] : [],
-            ),
-          ]),
-        ]}
-        account={account}
-        signer={signer}
-      />
+      <RevocationList grantIds={revocationGrantIds} account={account} signer={signer} />
       <Policies accountId={accountId} templates={templates} onChange={setTemplates} />
     </>
   );

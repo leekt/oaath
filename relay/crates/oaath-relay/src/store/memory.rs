@@ -24,7 +24,7 @@ use crate::oauth::records::{AccessTokenRecord, OAuthClientRecord, ParRecord};
 use crate::policy::PolicyTemplateRecord;
 use crate::records::{
     AuthorizationCodeRecord, AuthorizationDecisionRecord, AuthorizationRequestRecord,
-    CapabilityInvalidationRecord, EncryptedArtifactRecord, to_value,
+    CapabilityInvalidationRecord, DecisionOutcome, EncryptedArtifactRecord, to_value,
 };
 use crate::registry::{
     AccountRecord, AccountSignerRecord, MembershipRole, MembershipStatus, SignerRecord,
@@ -225,6 +225,36 @@ impl RelayTransaction for MemoryTransaction {
             grant_id,
             CapabilityInvalidationRecord::parse,
         )
+    }
+
+    async fn list_invalidated_grants(&mut self, account_id: &str) -> RelayResult<Vec<String>> {
+        let mut grants = Vec::new();
+        for (grant_id, value) in &self.staged.invalidations {
+            let Some(request) = read(
+                &self.staged.requests,
+                grant_id,
+                AuthorizationRequestRecord::parse,
+            )?
+            else {
+                continue;
+            };
+            if request.subject != account_id {
+                continue;
+            }
+            let invalidation = CapabilityInvalidationRecord::parse(value)?;
+            if invalidation.client_id == request.client_id
+                && read(
+                    &self.staged.decisions,
+                    grant_id,
+                    AuthorizationDecisionRecord::parse,
+                )?
+                .is_some_and(|decision| decision.outcome == DecisionOutcome::Approved)
+            {
+                grants.push(invalidation.grant_id);
+            }
+        }
+        grants.sort_unstable();
+        Ok(grants)
     }
 
     async fn insert_capability_invalidation(
