@@ -35,6 +35,7 @@ pub struct Stub {
     pub deposit: u64,
     pub send: Send,
     pub receipt: Option<Value>,
+    pub stalled_read: Option<&'static str>,
     pub calls: HashMap<String, usize>,
 }
 
@@ -46,12 +47,12 @@ fn word(value: u64) -> String {
 
 async fn answer(State(stub): State<Shared>, Json(request): Json<Value>) -> Json<Value> {
     let method = request["method"].as_str().unwrap_or_default().to_owned();
-    let send = {
+    let (send, stalled) = {
         let mut stub = stub.lock().unwrap();
         *stub.calls.entry(method.clone()).or_default() += 1;
-        stub.send
+        (stub.send, stub.stalled_read == Some(method.as_str()))
     };
-    if method == "eth_sendUserOperation" && send == Send::Hang {
+    if stalled || (method == "eth_sendUserOperation" && send == Send::Hang) {
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     let stub = stub.lock().unwrap();
@@ -117,6 +118,7 @@ pub async fn stub(send: Send) -> (String, Shared) {
         deposit: 0,
         send,
         receipt: None,
+        stalled_read: None,
         calls: HashMap::new(),
     }));
     let router = axum::Router::new()

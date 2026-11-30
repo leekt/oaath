@@ -543,14 +543,14 @@ pub async fn revocation_status(
     }
     if record.outcome == Some(RevocationOutcome::Included)
         && let (Some(chain), Some(block)) = (ports.chain, record.block_number)
-        && let Ok((finalized, installed)) = finalized_permission(chain, &revocable.target).await
-        && finalized >= block
-        && !installed
     {
-        let mut next = record.next(now);
-        next.outcome = Some(RevocationOutcome::Finalized);
-        save(store, &next).await?;
-        record = next;
+        let (finalized, installed) = finalized_permission(chain, &revocable.target).await?;
+        if finalized >= block && !installed {
+            let mut next = record.next(now);
+            next.outcome = Some(RevocationOutcome::Finalized);
+            save(store, &next).await?;
+            record = next;
+        }
     }
     view(
         grant_id,
@@ -596,8 +596,8 @@ fn entry_point() -> Address {
     ENTRY_POINT_V09.parse().expect("pinned EntryPoint")
 }
 
-/// One receipt request, spent before it leaves. No receipt yet, or an
-/// unusable answer, changes nothing but the spend.
+/// Charge one receipt read before dispatch. An explicit empty result is pending.
+/// A failed read leaves the saved attempt available for another status check.
 async fn observe(
     store: &dyn RelayStore,
     ports: &RevocationPorts<'_>,
@@ -612,15 +612,13 @@ async fn observe(
     };
     save(store, &spent).await?;
     let request = spent.request()?.ok_or(UNREADABLE)?;
-    let Ok(receipt) = bundler
+    let receipt = bundler
         .call(
             "eth_getUserOperationReceipt",
             json!([request.user_operation_hash]),
         )
         .await
-    else {
-        return Ok(spent);
-    };
+        .map_err(|_| UNAVAILABLE)?;
     if receipt.is_null() {
         return Ok(spent);
     }
@@ -646,7 +644,7 @@ async fn observe(
     let (Some(success), Some(transaction_hash), Some(block_number), true) =
         (success, transaction_hash, block_number, matches)
     else {
-        return Ok(spent);
+        return Err(UNAVAILABLE);
     };
     let mut next = spent.next(now);
     next.outcome = Some(if success {
