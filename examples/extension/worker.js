@@ -223,16 +223,11 @@ async function handlePopup(message) {
       grant =
         redeemed ??
         (await realm.connection.requestPermission({
-          chainScope: "all",
-          permissions: [
+          calls: [
             {
-              calls: [
-                {
-                  target: String(scope.target),
-                  selectors: [String(scope.selector)],
-                  valueLimit: String(scope.valueLimit ?? "0"),
-                },
-              ],
+              target: String(scope.target),
+              selectors: [String(scope.selector)],
+              valueLimit: String(scope.valueLimit ?? "0"),
             },
           ],
           expiresIn: Number(scope.expiresIn ?? 1_800),

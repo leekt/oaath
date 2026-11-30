@@ -396,8 +396,7 @@ button("grant").addEventListener("click", async () => {
   try {
     await settle(
       await connection.requestPermission({
-        chainScope: "all",
-        permissions: [{ calls: [{ target, selectors: [selector], valueLimit: "0" }] }],
+        calls: [{ target, selectors: [selector] }],
         expiresIn: 3_600,
         perChainOperationLimit: 2,
       }),

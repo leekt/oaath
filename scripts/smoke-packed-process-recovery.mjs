@@ -31,7 +31,7 @@ try {
   process.send({ type: "environment", recovery: fixture.recovery, processIds: fixture.processIds });
   const oaath = await fixture.openClient();
   const connection = await oaath.connect();
-  const grant = await connection.requestPermission({ chainScope: "all", expiresIn: 1800, perChainOperationLimit: 4, permissions: [{ calls: [{ target: calls[0].target, selectors: [calls[0].data], valueLimit: "1" }] }] });
+  const grant = await connection.requestPermission({ expiresIn: 1800, perChainOperationLimit: 4, calls: [{ target: calls[0].target, selectors: [calls[0].data], valueLimit: "1" }] });
   await grant.sendCalls({ chain: fixture.chainIds[0], calls });
   throw new Error("broadcast reply unexpectedly reached the SDK");
 } catch {
@@ -73,7 +73,7 @@ process.once("message", async ({ recovery, stateDirectory, reference, unreadable
     stage = "send_denied";
     await assert.rejects(grant.sendCalls({ chain: recovery.chains[0].chainId, calls: reference.calls }));
     stage = "permission_denied";
-    await assert.rejects(connection.requestPermission({ chainScope: "all", expiresIn: 1800, perChainOperationLimit: 4, permissions: [{ calls: [{ target: reference.calls[0].target, selectors: [reference.calls[0].data], valueLimit: "1" }] }] }));
+    await assert.rejects(connection.requestPermission({ expiresIn: 1800, perChainOperationLimit: 4, calls: [{ target: reference.calls[0].target, selectors: [reference.calls[0].data], valueLimit: "1" }] }));
     stage = "close";
     await oaath.close(); oaath = undefined;
     process.send({ type: unreadable ? "unreadable" : "recovered", id: operation.id });

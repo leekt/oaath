@@ -43,11 +43,11 @@ try {
   const initCode = "0x6002600c60003960026000f36000";
   const deploymentCalls = [{ target: factory, data: salt + initCode.slice(2), value: "0" }];
   const grant = await connection.requestPermission({
-    chainScope: "all", expiresIn: 1800, perChainOperationLimit: 4,
-    permissions: [{ calls: [
+    expiresIn: 1800, perChainOperationLimit: 4,
+    calls: [
       { target: "0x4444444444444444444444444444444444444444", selectors: ["0x12345678"], valueLimit: "1" },
       { target: factory, selectors: ["0xabababab"], valueLimit: "0" },
-    ] }],
+    ],
   });
   const calls = [{ target: "0x4444444444444444444444444444444444444444", data: "0x12345678", value: "1" }];
   const review = await grant.reviewCalls({ chain: 421614, calls: deploymentCalls });

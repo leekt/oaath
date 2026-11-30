@@ -16,12 +16,7 @@ describe.skipIf(process.env.OAATH_REQUIRE_ANVIL !== "1")("existing v3.3 session 
       const client = await fixture.openClient();
       const connection = await client.connect();
       const grant = await connection.requestPermission({
-        chainScope: "all",
-        permissions: [
-          {
-            calls: [{ target: `0x${"44".repeat(20)}`, selectors: ["0x12345678"], valueLimit: "1" }],
-          },
-        ],
+        calls: [{ target: `0x${"44".repeat(20)}`, selectors: ["0x12345678"], valueLimit: "1" }],
         expiresIn: 3600,
         perChainOperationLimit: 3,
       });

@@ -148,8 +148,7 @@ export const bindingInput = Object.freeze({
 
 export function permissionInput(overrides: Record<string, unknown> = {}): unknown {
   return {
-    chainScope: "all",
-    permissions: [{ calls: [{ target: TARGET, selectors: [SELECTOR], valueLimit: "0" }] }],
+    calls: [{ target: TARGET, selectors: [SELECTOR] }],
     expiresIn: 1_800,
     perChainOperationLimit: 10,
     ...overrides,
