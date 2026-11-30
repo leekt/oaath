@@ -23,6 +23,45 @@ import {
 } from "./support/browser.js";
 
 describe("browser golden path", () => {
+  it("observes revocation on each chain before committing chain evidence", async () => {
+    const observed: number[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chains = [CHAIN_ID, 11_155_111].map((chainId) => {
+      const fixture = createChainFixture({
+        chainId,
+        permissionInstalled: () => false,
+        installNonce: (nonce) => (BigInt(nonce) + 1n).toString(),
+      });
+      return {
+        ...fixture,
+        capability: {
+          ...fixture.capability,
+          observation: {
+            ...fixture.capability.observation,
+            async read(request: Parameters<typeof fixture.capability.observation.read>[0]) {
+              if (request.type === "chain_id") {
+                observed.push(chainId);
+                if (observed.length === 2) release();
+                await gate;
+              }
+              return fixture.capability.observation.read(request);
+            },
+          },
+        },
+      };
+    });
+    const realm = createRealm({ chains });
+    const grant = await (await realm.oaath.connect()).requestPermission(permissionInput());
+    await grant.revoke();
+    expect(observed).toEqual([CHAIN_ID, 11_155_111]);
+    expect(grant.state).toBe("revoked");
+    expect(chains.flatMap(({ sends }) => sends)).toHaveLength(0);
+    await realm.oaath.close();
+  });
+
   it("keeps untouched configured chains pending after relay invalidation", async () => {
     const realm = createRealm({
       chains: [createChainFixture(), createChainFixture({ chainId: 11_155_111 })],

@@ -160,6 +160,42 @@ describe("local wallet realm", () => {
     await realm.close();
   });
 
+  it("reads a ready chain while a slow chain keeps the combined connection pending", async () => {
+    const { input, read } = fixture();
+    let release!: () => void;
+    const slowChain = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let ready = false;
+    let connected = false;
+    const chains = [143, 480].map((chainId) => ({
+      ...input.chains[0]!,
+      chainId,
+      reads: {
+        async read(request: Parameters<typeof read>[0]) {
+          expect(request.type).toBe("kernel_account_implementation");
+          if (chainId === 143) await slowChain;
+          const result = await read(request);
+          if (chainId === 480) ready = true;
+          return result;
+        },
+      },
+    }));
+    const realm = createOAAth({ ...input, chains, stores: { kind: "memory" } });
+    const connection = realm.connect().then(() => {
+      connected = true;
+    });
+    try {
+      await vi.waitFor(() => expect(ready).toBe(true));
+      expect(connected).toBe(false);
+    } finally {
+      release();
+      await connection;
+      await realm.close();
+    }
+    expect(connected).toBe(true);
+  });
+
   it("refuses mismatched all-chain nonces before prompting", async () => {
     vi.stubGlobal("indexedDB", new IDBFactory());
     const { input, owner, read } = fixture();

@@ -819,6 +819,33 @@ describe("existing-account permission approval across chains", () => {
     ).rejects.toMatchObject({ code: "kernel_runtime_nonce_mismatch" });
   });
 
+  it("cancels an in-flight sibling when concurrent approval reads disagree", async () => {
+    const value = input([
+      [143, "3"],
+      [10, "5"],
+      [1, "3"],
+    ]);
+    let waiting: AbortSignal | undefined;
+    const chains = value.chains.map((chain) => ({
+      ...chain,
+      reads: {
+        read(request: Parameters<typeof chain.reads.read>[0], signal?: AbortSignal) {
+          if (chain.chainId !== 1) return chain.reads.read(request);
+          waiting = signal;
+          return new Promise<never>((_, reject) => {
+            signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        },
+      },
+    }));
+    await expect(
+      prepareExistingAccountPermissionApproval({ ...value, chains }),
+    ).rejects.toMatchObject({
+      code: "kernel_runtime_nonce_mismatch",
+    });
+    expect(waiting?.aborted).toBe(true);
+  });
+
   it("refuses a key that is not the account's onchain root owner", async () => {
     const value = input([[143, "3"]]);
     await expect(

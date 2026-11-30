@@ -31,6 +31,7 @@ import { createKernelRuntime } from "../create-kernel-runtime.js";
 import {
   detectKernelAccountDeployment,
   type KernelAccountDescriptor,
+  type KernelReadRequest,
   type KernelReads,
   type KernelVersion,
   kernelDeployment,
@@ -93,7 +94,9 @@ export interface PreparedKernelPermissionApproval {
 /** One configured chain an existing account is bound on. */
 export interface ExistingAccountApprovalChain {
   readonly chainId: number;
-  readonly reads: KernelReads;
+  readonly reads: Readonly<{
+    read(request: KernelReadRequest, signal?: AbortSignal): Promise<unknown>;
+  }>;
 }
 
 export interface PrepareExistingAccountPermissionApprovalInput {
@@ -109,7 +112,7 @@ export interface PrepareExistingAccountPermissionApprovalInput {
    * nonce; a Kernel `0.3.3` account's validation nonce is read onchain.
    */
   readonly requestHash: `0x${string}`;
-  /** Defaults to the version detected on the first chain; every chain must match. */
+  /** Defaults to detecting the deployment on every chain. The versions must match. */
   readonly kernelVersion?: KernelVersion;
 }
 
@@ -152,63 +155,78 @@ export async function prepareExistingAccountPermissionApproval(
   const owner = captureKeyProfile(input.owner);
   if (!Array.isArray(input.chains) || input.chains.length === 0)
     return inputInvalid("approval requires at least one chain");
-  let kernelVersion = input.kernelVersion;
+  const cancellation = new AbortController();
+  const signal = cancellation.signal;
+  let detectedVersion = input.kernelVersion;
   let scope: Readonly<{ nonce: string; permission: string }> | undefined;
-  let approval: Readonly<Omit<ExistingAccountApproval, "digest">> | undefined;
-  for (const chain of input.chains) {
-    kernelVersion ??= (
-      await detectKernelAccountDeployment({ chainId: chain.chainId, address, reads: chain.reads })
-    ).kernelVersion;
-    // The selected deployment stays typed as any supported one: approval
-    // typed data and nonce come from it, never from a version literal.
-    const options: Readonly<{ deployment: Readonly<KernelDeployment>; reads: KernelReads }> = {
-      deployment: kernelDeployment({ chainId: chain.chainId, kernelVersion }),
-      reads: chain.reads,
-    };
-    await createKernelRuntime({
-      ...options,
-      operator: ownerOperator({ key: owner }),
-    }).bindAccount({ address });
-    const runtime = createKernelRuntime({ ...options, operator: input.operator });
-    const account = await runtime.bindAccount({ address });
-    if (runtime.validation.kind !== "permission")
-      return runtimeFail("kernel_runtime_binding_mismatch", "session runtime has no permission");
-    const nonce = await kernelPermissionNonce({
-      runtime,
-      account,
-      reads: chain.reads,
-      requestHash: input.requestHash,
-    });
-    const next = Object.freeze({
-      nonce,
-      permission: JSON.stringify({
-        permissionId: runtime.validation.permissionId,
-        packages: runtime.packages,
+  try {
+    const [first] = await Promise.all(
+      input.chains.map(async ({ chainId, reads: chainReads }) => {
+        const reads: KernelReads = {
+          read(request) {
+            signal.throwIfAborted();
+            return chainReads.read(request, signal);
+          },
+        };
+        const kernelVersion =
+          input.kernelVersion ??
+          (await detectKernelAccountDeployment({ chainId, address, reads })).kernelVersion;
+        detectedVersion ??= kernelVersion;
+        if (detectedVersion !== kernelVersion)
+          return runtimeFail(
+            "kernel_runtime_deployment_mismatch",
+            "configured chains run different Kernel deployments",
+          );
+        const options: Readonly<{ deployment: Readonly<KernelDeployment>; reads: KernelReads }> = {
+          deployment: kernelDeployment({ chainId, kernelVersion }),
+          reads,
+        };
+        await createKernelRuntime({
+          ...options,
+          operator: ownerOperator({ key: owner }),
+        }).bindAccount({ address });
+        const runtime = createKernelRuntime({ ...options, operator: input.operator });
+        const account = await runtime.bindAccount({ address });
+        if (runtime.validation.kind !== "permission")
+          return runtimeFail(
+            "kernel_runtime_binding_mismatch",
+            "session runtime has no permission",
+          );
+        const nonce = await kernelPermissionNonce({
+          runtime,
+          account,
+          reads,
+          requestHash: input.requestHash,
+        });
+        const permission = JSON.stringify({
+          permissionId: runtime.validation.permissionId,
+          packages: runtime.packages,
+        });
+        scope ??= { permission, nonce };
+        if (scope.permission !== permission)
+          return runtimeFail(
+            "kernel_runtime_binding_mismatch",
+            "configured chains require different permission approvals",
+          );
+        if (scope.nonce !== nonce)
+          return runtimeFail(
+            "kernel_runtime_nonce_mismatch",
+            "configured chains have different effective enable nonces",
+          );
+        return { runtime, account, nonce };
       }),
+    );
+    if (!first) return inputInvalid("approval requires at least one chain");
+    const typedData = kernelPermissionEnableTypedData(first);
+    return Object.freeze({
+      ...first,
+      typedData,
+      digest: hashTypedData(typedData as Parameters<typeof hashTypedData>[0]),
     });
-    if (scope !== undefined && scope.permission !== next.permission)
-      return runtimeFail(
-        "kernel_runtime_binding_mismatch",
-        "configured chains require different permission approvals",
-      );
-    if (scope !== undefined && scope.nonce !== next.nonce)
-      return runtimeFail(
-        "kernel_runtime_nonce_mismatch",
-        "configured chains have different effective enable nonces",
-      );
-    scope = next;
-    approval ??= Object.freeze({
-      runtime,
-      account,
-      nonce,
-      typedData: kernelPermissionEnableTypedData({ runtime, account, nonce }),
-    });
+  } catch (error) {
+    cancellation.abort();
+    throw error;
   }
-  if (!approval) return inputInvalid("approval requires at least one chain");
-  return Object.freeze({
-    ...approval,
-    digest: hashTypedData(approval.typedData as Parameters<typeof hashTypedData>[0]),
-  });
 }
 
 /** The existing-account approval one captured permission request binds. */
