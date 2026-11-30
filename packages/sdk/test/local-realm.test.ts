@@ -83,6 +83,36 @@ const passkeySession = Object.freeze({
 });
 
 describe("local wallet realm", () => {
+  it("applies rpcOptions to descriptor-based account detection", async () => {
+    const { input, owner } = fixture();
+    const methods: string[] = [];
+    const realm = createOAAth({
+      ...input,
+      chains: {
+        143: {
+          transport: {
+            async request({ method }) {
+              methods.push(method);
+              return "0x8f";
+            },
+          },
+        },
+      },
+      rpcOptions: { maxRequests: 1 },
+      stores: { kind: "memory" },
+    });
+    try {
+      await expect(realm.connect()).rejects.toMatchObject({
+        code: "oaath_client_internal",
+        source: "kernel_runtime_read_unavailable",
+      });
+      expect(methods).toEqual(["eth_chainId"]);
+      expect(owner.signTypedData).not.toHaveBeenCalled();
+    } finally {
+      await realm.close();
+    }
+  });
+
   it("does not create a Grant after a rejected wallet prompt or sign again automatically", async () => {
     vi.stubGlobal("indexedDB", new IDBFactory());
     const { input, owner, chain } = fixture();

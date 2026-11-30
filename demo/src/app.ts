@@ -248,7 +248,7 @@ const oaath = createOAAth({
     {
       [chainId]: {
         publicRpcUrls: [`${location.origin}/rpc/chain`],
-        bundlerUrl: `${location.origin}/rpc/bundler`,
+        bundlerUrls: [`${location.origin}/rpc/bundler`],
         ...(config.sponsored ? { relayPaysGas: true } : {}),
       },
     },

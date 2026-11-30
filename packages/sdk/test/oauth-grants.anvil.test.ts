@@ -155,7 +155,7 @@ afterEach(() => vi.unstubAllGlobals());
       const open = () =>
         createOAAth({
           chains: createCetaneChainPorts(
-            { [CHAIN_ID]: { publicRpcUrls: [local.url], bundlerUrl } },
+            { [CHAIN_ID]: { publicRpcUrls: [local.url], bundlerUrls: [bundlerUrl] } },
             {
               maxRequests: 300,
               async fetch(request) {

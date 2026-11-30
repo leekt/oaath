@@ -44,7 +44,7 @@ describe("authenticated read-only chain ports", () => {
         chainId: 143,
         userOperationHash: `0x${"33".repeat(32)}`,
       }),
-    ).rejects.toMatchObject({ code: "oaath_rpc_bundler_unavailable" });
+    ).rejects.toMatchObject({ code: "oaath_rpc_evidence_invalid" });
     await expect(chain!.submission.open({} as never)).rejects.toMatchObject({
       code: "oaath_rpc_bundler_unavailable",
     });
@@ -58,8 +58,8 @@ describe("authenticated read-only chain ports", () => {
         143: {
           publicRpcUrls: ["https://private.test"],
           headers: { authorization: "Basic fixture-only" },
-          bundlerUrl: "https://bundler.test",
-          paymasterUrl: "https://paymaster.test",
+          bundlerUrls: ["https://bundler.test"],
+          paymasterUrls: ["https://paymaster.test"],
         },
       },
       {

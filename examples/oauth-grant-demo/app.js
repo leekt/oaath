@@ -69,7 +69,7 @@ const oaath = createOAAth({
     {
       [chainId]: {
         publicRpcUrls: [`${location.origin}/rpc/chain`],
-        bundlerUrl: `${location.origin}/rpc/bundler`,
+        bundlerUrls: [`${location.origin}/rpc/bundler`],
       },
     },
     // The server enforces the run's budget; these bound this page's share.

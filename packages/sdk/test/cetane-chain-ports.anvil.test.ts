@@ -265,9 +265,14 @@ describe.skipIf(process.env.OAATH_REQUIRE_ANVIL !== "1")(
           const allowedEndpoints = new Set(
             [url, `${url}/unavailable`, local.url].map((value) => new URL(value).href),
           );
-          const chainPorts = () =>
+          const chainPorts = (includeBundler = true) =>
             createCetaneChainPorts(
-              { [CHAIN_ID]: { publicRpcUrls: [`${url}/unavailable`, local.url], bundlerUrl: url } },
+              {
+                [CHAIN_ID]: {
+                  publicRpcUrls: [`${url}/unavailable`, local.url],
+                  ...(includeBundler ? { bundlerUrls: [url] } : {}),
+                },
+              },
               {
                 retry: { attempts: 2, delayMs: 0 },
                 maxRequests: 300,
@@ -471,7 +476,27 @@ describe.skipIf(process.env.OAATH_REQUIRE_ANVIL !== "1")(
             await referenceObserver.close();
           }
           const second = await grant.sendCalls(sendCallsInput());
-          expect((await second.wait()).status).toBe("finalized");
+          const secondOutcome = await second.wait();
+          expect(secondOutcome.status).toBe("finalized");
+          const secondReference = references.get(second.id);
+          const publicPort = chainPorts(false)[0];
+          if (!secondReference || !publicPort)
+            throw new Error("missing public observation fixture");
+          const publicObserver = createUserOperationObserver(publicPort.observation);
+          try {
+            await expect(
+              publicObserver.observeReference({
+                reference: secondReference,
+                observedAt: clock.now(),
+                timeoutMs: 10_000,
+              }),
+            ).resolves.toMatchObject({
+              status: "finalized",
+              receipt: { transactionHash: secondOutcome.transactionHash },
+            });
+          } finally {
+            await publicObserver.close();
+          }
           if (!usageRequest) throw new Error("missing usage request");
           const observed = await ports.usage!(usageRequest);
           expect(observed).toMatchObject({ status: "complete", finalizedOperationCount: "2" });

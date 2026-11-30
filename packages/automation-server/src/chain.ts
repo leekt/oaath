@@ -46,8 +46,8 @@ export function createBudgetedChains(
           chainId,
           {
             publicRpcUrls: [endpoints.rpcUrl],
-            bundlerUrl: endpoints.bundlerUrl,
-            ...(endpoints.paymasterUrl === null ? {} : { paymasterUrl: endpoints.paymasterUrl }),
+            bundlerUrls: [endpoints.bundlerUrl],
+            ...(endpoints.paymasterUrl === null ? {} : { paymasterUrls: [endpoints.paymasterUrl] }),
             ...(endpoints.relayPaysGas ? { relayPaysGas: true } : {}),
           },
         ]),

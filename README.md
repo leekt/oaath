@@ -75,7 +75,7 @@ npm install @oaath/sdk
 import { createOAAth } from "@oaath/sdk";
 
 const oaath = createOAAth({
-  chains: { 421614: { publicRpcUrls: [rpcUrl], bundlerUrl } },
+  chains: { 421614: { publicRpcUrls: [rpcUrl], bundlerUrls: [bundlerUrl] } },
   approvals: { kind: "oauth", issuer: "https://oaath.taek.tech", clientId, redirectUri },
 });
 const connection = await oaath.connect();

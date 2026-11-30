@@ -25,7 +25,7 @@ assert.equal(classified.retryable, false);
 assert.equal(classified.cause, providerCause);
 assert.equal(readUserOperationFailure(new Error("wrapped", { cause: classified })), classified);
 assert.equal(readUserOperationFailure({ ...classified }), null);
-const failed = createCetaneChainPorts({ 421614: { publicRpcUrls: ["https://fixture.test"], bundlerUrl: "https://fixture.test" } }, {
+const failed = createCetaneChainPorts({ 421614: { publicRpcUrls: ["https://fixture.test"], bundlerUrls: ["https://fixture.test"] } }, {
   retry: { attempts: 1 }, fetch: async () => new Response(null, { status: 503 }),
 })[0];
 await assert.rejects(failed.observation.read({ type: "user_operation_receipt", chainId: 421614, userOperationHash: "0x" + "11".repeat(32) }), error => error.failure?.stage === "receipt" && error.failure.code === "transport");

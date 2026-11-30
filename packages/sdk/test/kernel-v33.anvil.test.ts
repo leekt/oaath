@@ -888,7 +888,7 @@ function passkeySession() {
     const reads = createKernelV33Reads(harness.client);
     // The public server verifier reads through the default port's finalized observation.
     const [port] = createCetaneChainPorts(
-      { 143: { publicRpcUrls: [chain.url], bundlerUrl: "https://bundler.test" } },
+      { 143: { publicRpcUrls: [chain.url], bundlerUrls: ["https://bundler.test"] } },
       {
         maxRequests: 200,
         fetch: async (request) => {
@@ -1198,7 +1198,7 @@ function passkeySession() {
 
     const rpc = (failing: boolean) =>
       createCetaneChainPorts(
-        { 143: { publicRpcUrls: [chain.url], bundlerUrl: "https://bundler.test" } },
+        { 143: { publicRpcUrls: [chain.url], bundlerUrls: ["https://bundler.test"] } },
         {
           maxRequests: 50,
           fetch: async (request) => {
@@ -1336,7 +1336,7 @@ function passkeySession() {
       // The bundler supplies a fixed estimate. Account reads, signing, execution,
       // receipts and finality use the real contracts on the local chain.
       const ports = createCetaneChainPorts(
-        { 143: { publicRpcUrls: [rpcUrl], bundlerUrl: "https://bundler.test" } },
+        { 143: { publicRpcUrls: [rpcUrl], bundlerUrls: ["https://bundler.test"] } },
         {
           maxRequests: 200,
           fetch: async (request) => {
@@ -1516,7 +1516,7 @@ function passkeySession() {
       const direct = createOAAth({
         stores: { kind: "memory", operations: createSqliteOperationStoreAdapter(filePath) },
         chains: createCetaneChainPorts(
-          { 143: { publicRpcUrls: [rpcUrl], bundlerUrl: "https://rejecting-bundler.test" } },
+          { 143: { publicRpcUrls: [rpcUrl], bundlerUrls: ["https://rejecting-bundler.test"] } },
           {
             fetch: async (request) => {
               if (request.url.startsWith(rpcUrl)) return fetch(request);
@@ -1585,7 +1585,7 @@ function passkeySession() {
       const recreated = createOAAth({
         stores: { kind: "memory", operations: createSqliteOperationStoreAdapter(filePath) },
         chains: createCetaneChainPorts(
-          { 143: { publicRpcUrls: [rpcUrl], bundlerUrl: "http://unused.test" } },
+          { 143: { publicRpcUrls: [rpcUrl], bundlerUrls: ["http://unused.test"] } },
           {
             fetch: async (request) => {
               expect(new URL(request.url).hostname).not.toBe("unused.test");
