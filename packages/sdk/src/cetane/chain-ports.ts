@@ -421,9 +421,11 @@ function observer(chainId: number, publicRpc: RpcRequest, bundler: RpcRequest | 
                 },
               );
             } catch (error) {
-              if (!isRpcUnavailable(error)) throw error;
+              if (request.binding === undefined || !isRpcUnavailable(error)) throw error;
             }
           }
+          if (request.binding === undefined)
+            throw new OaathRpcError("oaath_rpc_bundler_unavailable");
           return logReceipt(publicRpc, request);
         }
         case "transaction":

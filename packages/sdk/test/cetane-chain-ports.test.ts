@@ -133,6 +133,47 @@ describe("default viem chain ports", () => {
     },
   );
 
+  it.each(["unavailable-bundler", "no-bundler"] as const)(
+    "does not look up public logs for an unbound receipt with %s",
+    async (scenario) => {
+      const calls: string[] = [];
+      const [chain] = createCetaneChainPorts(
+        {
+          143:
+            scenario === "no-bundler" ? { publicRpcUrls: config[143].publicRpcUrls } : config[143],
+        },
+        {
+          retry: { attempts: 1 },
+          fetch: async (request) => {
+            const host = new URL(request.url).hostname;
+            const { id, method } = await request.json();
+            calls.push(`${host}/${method}`);
+            if (method === "eth_chainId") return rpc(id, "0x8f");
+            return new Response(null, { status: 503 });
+          },
+        },
+      );
+      const receipt = chain!.observation.read({
+        type: "user_operation_receipt",
+        chainId: 143,
+        userOperationHash: `0x${"11".repeat(32)}`,
+      });
+      if (scenario === "no-bundler") {
+        await expect(receipt).rejects.toMatchObject({ code: "oaath_rpc_bundler_unavailable" });
+        expect(calls).toEqual([]);
+      } else {
+        await expect(receipt).rejects.toMatchObject({
+          code: "oaath_rpc_unavailable",
+          failure: { stage: "receipt", code: "transport" },
+        });
+        expect(calls).toEqual([
+          "bundler.test/eth_chainId",
+          "bundler.test/eth_getUserOperationReceipt",
+        ]);
+      }
+    },
+  );
+
   it("shares the per-chain queue across public and bundler pools", async () => {
     const started: string[] = [];
     const [chain] = createCetaneChainPorts(config, {
