@@ -133,14 +133,18 @@ describe("default viem chain ports", () => {
     },
   );
 
-  it("bounds timeout and concurrency without a queue", async () => {
-    let started = 0;
+  it("shares the per-chain queue across public and bundler pools", async () => {
+    const started: string[] = [];
     const [chain] = createCetaneChainPorts(config, {
       retry: { attempts: 1 },
       timeoutMs: 20,
       maxConcurrency: 1,
       fetch: async (request) => {
-        started += 1;
+        const host = new URL(request.url).hostname;
+        started.push(host);
+        const { method, id } = await request.json();
+        if (host === "bundler.test")
+          return rpc(id, method === "eth_chainId" ? "0x8f" : [KERNEL_V4_ENTRY_POINT_V09]);
         return new Promise<Response>((_, reject) =>
           request.signal.addEventListener("abort", () => reject(new Error("aborted")), {
             once: true,
@@ -148,21 +152,16 @@ describe("default viem chain ports", () => {
         );
       },
     });
-    const pending = chain!.reads.read({ type: "chain_id", chainId: 143 });
-    // Duplicate chain checks share the request. A distinct pool still needs a
-    // separate wire slot and must respect the instance-wide concurrency bound.
+    const pending = chain!.reads
+      .read({ type: "chain_id", chainId: 143 })
+      .catch((error: unknown) => error);
     const route = chain!.routes![0]!;
     if (route.kind !== "erc4337-bundler") throw new Error("missing bundler route");
-    await expect(
-      route.bundler.probe({
-        chainId: 143,
-        entryPoint: KERNEL_V4_ENTRY_POINT_V09,
-      }),
-    ).rejects.toMatchObject({
-      code: "oaath_rpc_concurrency_exceeded",
-    });
-    await expect(pending).rejects.toMatchObject({ code: "oaath_rpc_unavailable" });
-    expect(started).toBe(1);
+    const probe = route.bundler.probe({ chainId: 143, entryPoint: KERNEL_V4_ENTRY_POINT_V09 });
+    expect(started).toEqual(["public-a.test"]);
+    await expect(probe).resolves.toMatchObject({ accepting: true });
+    await expect(pending).resolves.toMatchObject({ code: "oaath_rpc_unavailable" });
+    expect(started).toEqual(["public-a.test", "bundler.test", "public-b.test", "bundler.test"]);
   });
 
   it.each(["timeout", "gateway", "non-json", "rpc-rejection"])(

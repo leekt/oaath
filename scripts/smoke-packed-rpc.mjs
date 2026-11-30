@@ -32,7 +32,7 @@ await once(server, "listening");
 try {
   const [chain] = createCetaneChainPorts({
     143: { publicRpcUrls: ["http://127.0.0.1:" + server.address().port] },
-  }, { maxRequests: 10, maxConcurrency: 1, retry: { attempts: 3, delayMs: 0 } });
+  }, { maxRequests: 11, maxConcurrency: 1, retry: { attempts: 3, delayMs: 0 } });
   const read = () => chain.reads.read({
     type: "code", chainId: 143, address: "0x" + "11".repeat(20),
   });
@@ -54,11 +54,11 @@ try {
   unavailable = false;
   code = "0x6001";
   assert.equal(await read(), code);
-  assert.equal(requests.length, 9);
+  assert.equal(requests.length, 10); // Evicted endpoint rechecks chainId before code.
   assert.equal(await read(), code);
-  assert.equal(requests.length, 10);
+  assert.equal(requests.length, 11);
   await assert.rejects(read(), { code: "oaath_rpc_budget_exhausted" });
-  assert.equal(requests.length, 10);
+  assert.equal(requests.length, 11);
   console.log("packed SDK: fresh sequential reads, shared retries, failure eviction and hard budget verified");
 } finally {
   server.closeAllConnections();
