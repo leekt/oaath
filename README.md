@@ -82,8 +82,7 @@ const connection = await oaath.connect();
 const grant =
   (await connection.resume()) ??
   (await connection.requestPermission({
-    chainScope: "all",
-    permissions: [{ calls: [{ target, selectors, valueLimit: "0" }] }],
+    calls: [{ target, selectors }],
     expiresIn: 1800,
     perChainOperationLimit: 10,
   }));

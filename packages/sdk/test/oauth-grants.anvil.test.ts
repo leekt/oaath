@@ -175,10 +175,7 @@ afterEach(() => vi.unstubAllGlobals());
 
       let realm = open();
       const grant = await (await realm.connect()).requestPermission({
-        chainScope: "all",
-        permissions: [
-          { calls: [{ target: TARGET, selectors: ["0x12345678"], valueLimit: "500" }] },
-        ],
+        calls: [{ target: TARGET, selectors: ["0x12345678"], valueLimit: "500" }],
         expiresIn: 1_800,
         perChainOperationLimit: 3,
       });

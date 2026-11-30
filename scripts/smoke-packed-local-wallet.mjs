@@ -35,7 +35,7 @@ const realm = createOAAth({ approvals: { kind: "wallet", owner: wallet }, accoun
 const calls = { chain: 143, calls: [{ target, data: "0x12345678", value: "0" }], ...(window.signerAuto ? { signer: "auto" } : {}) };
 window.app = {
   async start() {
-    const grant = await (await realm.connect()).requestPermission({ chainScope: "all", permissions: [{ calls: [{ target, selectors: ["0x12345678"], valueLimit: "0" }] }], expiresIn: 1800, perChainOperationLimit: 2 });
+    const grant = await (await realm.connect()).requestPermission({ calls: [{ target, selectors: ["0x12345678"] }], expiresIn: 1800, perChainOperationLimit: 2 });
     const review = await grant.reviewCalls(calls);
     if (review.signer !== (window.signerAuto ? "owner" : "session")) throw new Error("wrong reviewed signer");
     const operation = await grant.sendCalls(calls);

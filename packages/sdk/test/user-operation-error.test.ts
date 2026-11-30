@@ -161,7 +161,7 @@ describe("UserOperation failure classification", () => {
     expect(JSON.stringify(error)).not.toContain("untrusted-provider-detail");
   });
 
-  it("preserves a fetch cause and never retries send", async () => {
+  it("redacts the fetch cause and never retries send", async () => {
     const cause = new Error("transport-private-detail");
     let requests = 0;
     const call = rpcOwner({
@@ -172,7 +172,7 @@ describe("UserOperation failure classification", () => {
     }).pool(["https://fixture.test"], 143, ["eth_sendUserOperation"], false);
     const error = await call("eth_sendUserOperation", [], false).catch((error) => error);
     if (!(error instanceof OaathRpcError)) throw new Error("missing RPC error");
-    expect(error.cause).toBe(cause);
+    expect(error.cause).toBeUndefined();
     expect(error.failure).toMatchObject({ stage: "send", code: "transport", retryable: false });
     expect(requests).toBe(1);
     expect(JSON.stringify(error)).not.toContain("transport-private-detail");

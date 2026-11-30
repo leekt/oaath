@@ -636,16 +636,12 @@ function durableStores(database: OaathDatabase) {
       const connection = await realm.oaath.connect();
       const grant = await connection.requestPermission(
         permissionInput({
-          permissions: [
-            {
-              calls: [
-                { target: successA, selectors: [CALL_SELECTOR], valueLimit: "1" },
-                { target: successB, selectors: [CALL_SELECTOR], valueLimit: "2" },
-                { target: rollbackTarget, selectors: [CALL_SELECTOR], valueLimit: "1" },
-                { target: revertingTarget, selectors: [CALL_SELECTOR], valueLimit: "0" },
-              ].sort((left, right) => left.target.localeCompare(right.target)),
-            },
-          ],
+          calls: [
+            { target: successA, selectors: [CALL_SELECTOR], valueLimit: "1" },
+            { target: successB, selectors: [CALL_SELECTOR], valueLimit: "2" },
+            { target: rollbackTarget, selectors: [CALL_SELECTOR], valueLimit: "1" },
+            { target: revertingTarget, selectors: [CALL_SELECTOR], valueLimit: "0" },
+          ].sort((left, right) => left.target.localeCompare(right.target)),
         }),
       );
       const provider = oaathProvider({ grant, chain: CHAIN_ID });

@@ -319,16 +319,25 @@ describe("hostile input at the client boundary", () => {
       { perChainOperationLimit: { count: 2, intervalSeconds: null } },
       { perChainOperationLimit: { count: 0, intervalSeconds: 60 } },
       { onPending: "not a callback" },
-      { permissions: [] },
-      { permissions: [{}] },
-      { permissions: [{ calls: [{ target: TARGET, selectors: ["0x1234"], valueLimit: "0" }] }] },
-      { permissions: [{ calls: [{ target: TARGET, selectors: ["0xa9059cbb"] }] }] },
-      { permissions: [{ calls: [], extra: 1 }] },
+      { calls: undefined },
+      { calls: [{}] },
+      { calls: [{ target: TARGET, selectors: ["0x1234"] }] },
+      { calls: [{ target: TARGET, selectors: ["0xa9059cbb"], valueLimit: -1n }] },
+      { calls: [{ target: TARGET, selectors: ["0xa9059cbb"], valueLimit: null }] },
+      { calls: [{ target: TARGET, selectors: ["0xa9059cbb"], extra: 1 }] },
     ]) {
       await expect(connection.requestPermission(permissionInput(override))).rejects.toMatchObject({
         name: "OaathClientError",
       });
     }
+    await expect(
+      connection.requestPermission({
+        chainScope: "all",
+        permissions: [{ calls: [] }],
+        expiresIn: 600,
+        perChainOperationLimit: null,
+      }),
+    ).rejects.toMatchObject({ code: "oaath_client_input_invalid" });
     await expect(connection.requestPermission(null)).rejects.toMatchObject({
       code: "oaath_client_input_invalid",
     });

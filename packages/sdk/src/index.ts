@@ -27,7 +27,6 @@ export type {
 export type {
   OaathConnection,
   OaathPermissionCallInput,
-  OaathPermissionInput,
   OaathRequestPermissionInput,
 } from "./client/connection.js";
 export type { OaathClientErrorCode } from "./client/errors.js";

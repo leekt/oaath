@@ -22,7 +22,6 @@ import {
   captureDenseArray,
   captureRecord,
   createGrantFromPermissionRequest,
-  exactCapturedRecord,
   type Grant,
   type GrantPolicy,
   OAATH_GRANT_POLICY_VERSION,
@@ -34,6 +33,7 @@ import {
   parsePermissionRequest,
   sameGrantIdentity,
 } from "@oaath/protocol";
+import { keccak256, stringToHex } from "cetane/utils";
 import {
   type KernelGrantApproval,
   kernelGrantCapabilityHash,
@@ -51,7 +51,13 @@ import type { WalletCallBundleStore } from "../provider/bundle-store.js";
 import type { PreparedCallStore } from "../provider/prepared-call-store.js";
 import type { GrantStore, GrantStoreRecord, OperationStoreAdapter } from "../store.js";
 import type { OaathBinding } from "./binding.js";
-import { clientFail, exactClientRecord, mapClientFailure, OaathClientError } from "./errors.js";
+import {
+  clientFail,
+  clientFailure,
+  exactClientRecord,
+  mapClientFailure,
+  OaathClientError,
+} from "./errors.js";
 import {
   createGrantHandle,
   type OaathCapabilityInvalidationCapability,
@@ -59,7 +65,6 @@ import {
   type OaathGrantHandle,
 } from "./grant-handle.js";
 
-const MAX_PERMISSIONS = 16;
 // Any lifetime an adopter chooses, eternal included: 2^42 s (~139,000 years)
 // keeps requestedAt + expiresIn a uint48 timestamp whose milliseconds are
 // still a safe integer.
@@ -69,27 +74,25 @@ const MAX_UINT48 = 2 ** 48 - 1;
 
 export interface OaathPermissionCallInput {
   readonly target: `0x${string}`;
-  readonly selectors: readonly `0x${string}`[];
-  /** Canonical decimal uint256 native value ceiling for each of these calls. */
-  readonly valueLimit: string;
-}
-
-export interface OaathPermissionInput {
-  readonly calls: readonly Readonly<OaathPermissionCallInput>[];
+  /** Four-byte hex selectors or canonical ABI signatures such as `transfer(address,uint256)`. */
+  readonly selectors: readonly string[];
+  /** Native value ceiling per selector as a canonical decimal string or bigint. Defaults to zero. */
+  readonly valueLimit?: string | bigint;
 }
 
 export interface OaathRequestPermissionInput {
-  readonly chainScope: "all";
-  readonly permissions: readonly Readonly<OaathPermissionInput>[];
+  /** An empty list requests sudo, with a lifetime of at most 600 seconds and no operation limit. */
+  readonly calls: readonly Readonly<OaathPermissionCallInput>[];
   /** Seconds of Grant lifetime from now. */
   readonly expiresIn: number;
+  /** Defaults to all configured chains. */
+  readonly chainScope?: "all";
   /**
    * Operations each chain may validate: a bare count is a lifetime cap,
-   * `{ count, intervalSeconds }` refills `count` once per fixed window, and
-   * null sets no limit. A permission with an empty `calls` list requests a
-   * sudo Grant: any call, no limit, and `expiresIn` of at most 600 seconds.
+   * `{ count, intervalSeconds }` refills `count` once per fixed window.
+   * Defaults to null for unlimited operations.
    */
-  readonly perChainOperationLimit:
+  readonly perChainOperationLimit?:
     | null
     | number
     | Readonly<{
@@ -140,7 +143,7 @@ function operationLimitFromInput(
   value: unknown,
   context: CaptureContext,
 ): GrantPolicy["perChainOperationLimit"] {
-  if (value === null) return null;
+  if (value === undefined || value === null) return null;
   if (typeof value === "number") {
     return Object.freeze({
       count: safeCount(value, "perChainOperationLimit", MAX_OPERATION_COUNT),
@@ -163,10 +166,67 @@ function operationLimitFromInput(
   });
 }
 
+function isCanonicalAbiType(type: string): boolean {
+  if (/^(?:address|bool|function|string|bytes(?:[1-9]|[12]\d|3[0-2])?)$/u.test(type)) return true;
+  const integer = /^u?int([1-9]\d{0,2})$/u.exec(type);
+  const fixed = /^u?fixed([1-9]\d{0,2})x([1-9]\d?)$/u.exec(type);
+  const bits = Number(integer?.[1] ?? fixed?.[1]);
+  return bits >= 8 && bits <= 256 && bits % 8 === 0 && (!fixed || Number(fixed[2]) <= 80);
+}
+
+function isCanonicalAbiSignature(signature: string): boolean {
+  const opening = /^[A-Za-z_$][A-Za-z0-9_$]*\(/u.exec(signature);
+  if (!opening) return false;
+
+  const elementaryType = /[a-z][a-z0-9]*/uy;
+  const arraySuffix = /(?:\[(?:0|[1-9]\d*)?\])*/uy;
+  let offset = opening[0].length;
+  let depth = 1;
+  while (offset < signature.length) {
+    if (signature[offset] === "(") {
+      depth += 1;
+      offset += 1;
+      continue;
+    }
+    // A closing parenthesis may also finish an empty parameter list or tuple.
+    if (signature[offset] !== ")" || signature[offset - 1] !== "(") {
+      elementaryType.lastIndex = offset;
+      const type = elementaryType.exec(signature)?.[0];
+      if (!type || !isCanonicalAbiType(type)) return false;
+      offset = elementaryType.lastIndex;
+    }
+    // After each elementary type or tuple, consume any array suffixes.
+    while (true) {
+      arraySuffix.lastIndex = offset;
+      arraySuffix.test(signature);
+      offset = arraySuffix.lastIndex;
+      if (signature[offset] === ",") {
+        offset += 1;
+        break;
+      }
+      if (signature[offset] !== ")") return false;
+      offset += 1;
+      depth -= 1;
+      if (depth === 0) return offset === signature.length;
+    }
+  }
+  return false;
+}
+
+function selectorFromInput(value: unknown): `0x${string}` {
+  if (typeof value === "string") {
+    if (/^0x[0-9a-fA-F]{8}$/u.test(value)) return value.toLowerCase() as `0x${string}`;
+    if (isCanonicalAbiSignature(value))
+      return keccak256(stringToHex(value)).slice(0, 10) as `0x${string}`;
+  }
+  return clientFail(
+    "oaath_client_input_invalid",
+    "permission selector must be a four-byte hex value or canonical ABI signature",
+  );
+}
+
 /**
- * Expands the application's permissions into the canonical Grant policy. The
- * policy vocabulary is `@oaath/protocol`'s; this only flattens the per-target
- * selector lists an application naturally writes.
+ * Expands the application's per-target selector lists into the canonical Grant policy.
  */
 function policyFromInput(
   value: unknown,
@@ -175,63 +235,32 @@ function policyFromInput(
   perChainOperationLimit: GrantPolicy["perChainOperationLimit"],
   context: CaptureContext,
 ): Readonly<GrantPolicy> {
-  const permissions = captureDenseArray(value, "permissions", context, (message) =>
-    clientFail("oaath_client_input_invalid", message),
-  );
-  if (permissions.length < 1 || permissions.length > MAX_PERMISSIONS) {
-    return clientFail("oaath_client_input_invalid", "permissions must hold 1 to 16 entries");
-  }
-  const calls: Readonly<{
-    target: `0x${string}`;
-    selector: `0x${string}`;
-    valueLimit: string;
-    argumentEquals: readonly never[];
-  }>[] = [];
-  for (const [index, permission] of permissions.entries()) {
-    const record = exactClientRecord(permission, ["calls"], `permission ${index}`, context);
-    const entries = captureDenseArray(
-      record.calls,
-      `permission ${index} calls`,
-      context,
-      (message) => clientFail("oaath_client_input_invalid", message),
-    );
-    for (const [callIndex, entry] of entries.entries()) {
-      const call = exactClientRecord(
-        entry,
-        ["target", "selectors", "valueLimit"],
-        `permission ${index} call ${callIndex}`,
-        context,
-      );
-      const selectors = captureDenseArray(
-        call.selectors,
-        `permission ${index} call ${callIndex} selectors`,
-        context,
-        (message) => clientFail("oaath_client_input_invalid", message),
-      );
-      if (typeof call.target !== "string" || typeof call.valueLimit !== "string") {
-        return clientFail("oaath_client_input_invalid", "permission call fields are invalid");
-      }
-      // An empty selector list would expand to no calls, which reads as sudo.
-      if (selectors.length === 0) {
-        return clientFail("oaath_client_input_invalid", "permission call selectors are empty");
-      }
-      for (const selector of selectors) {
-        if (typeof selector !== "string") {
-          return clientFail("oaath_client_input_invalid", "permission selector is invalid");
-        }
-        calls.push(
-          Object.freeze({
-            target: captureAddress(
-              call.target,
-              `permission ${index} call ${callIndex} target`,
-              (message) => clientFail("oaath_client_input_invalid", message),
-            ),
-            selector: selector as `0x${string}`,
-            valueLimit: call.valueLimit,
-            argumentEquals: Object.freeze([]),
-          }),
-        );
-      }
+  const fail = clientFailure("oaath_client_input_invalid");
+  const entries = captureDenseArray(value, "calls", context, fail);
+  const calls: GrantPolicy["calls"][number][] = [];
+  for (const [index, entry] of entries.entries()) {
+    const label = `permission call ${index}`;
+    const call = captureRecord(entry, label, context, fail);
+    const keys = ["target", "selectors", "valueLimit"];
+    if (Object.keys(call).some((key) => !keys.includes(key))) {
+      return fail(`${label} contains unknown fields`);
+    }
+    const target = captureAddress(call.target, `${label} target`, fail);
+    const selectors = captureDenseArray(call.selectors, `${label} selectors`, context, fail);
+    // An empty selector list would expand to no calls, which reads as sudo.
+    if (selectors.length === 0) return fail("permission call selectors are empty");
+    const valueLimit = call.valueLimit === undefined ? "0" : call.valueLimit;
+    if (typeof valueLimit !== "string" && typeof valueLimit !== "bigint") {
+      return fail(`${label} valueLimit must be a decimal string or bigint`);
+    }
+    const decimalValueLimit = String(valueLimit);
+    for (const selector of selectors) {
+      calls.push({
+        target,
+        selector: selectorFromInput(selector),
+        valueLimit: decimalValueLimit,
+        argumentEquals: [],
+      });
     }
   }
   // The protocol's canonical order (unique, sorted target-selector keys); a
@@ -271,20 +300,18 @@ export function capturePermissionInput(
   requestedAt: number,
 ): Readonly<CapturedPermissionInput> {
   const context: CaptureContext = new WeakSet();
-  const fail = (message: string): never => clientFail("oaath_client_input_invalid", message);
+  const fail = clientFailure("oaath_client_input_invalid");
   const record = captureRecord(value, "requestPermission input", context, fail);
-  exactCapturedRecord(
-    record,
-    ["chainScope", "permissions", "expiresIn", "perChainOperationLimit"],
-    "requestPermission input",
-    fail,
-  );
-  if (record.chainScope !== "all") {
-    return clientFail("oaath_client_input_invalid", "chainScope must be all in 0.1.0");
+  const keys = ["calls", "expiresIn", "chainScope", "perChainOperationLimit"];
+  if (Object.keys(record).some((key) => !keys.includes(key))) {
+    return fail("requestPermission input contains unknown fields");
+  }
+  if (record.chainScope !== undefined && record.chainScope !== "all") {
+    return fail("chainScope must be all");
   }
   const expiresAt = requestedAt + safeCount(record.expiresIn, "expiresIn", MAX_EXPIRES_IN);
   const policy = policyFromInput(
-    record.permissions,
+    record.calls,
     requestedAt,
     expiresAt,
     operationLimitFromInput(record.perChainOperationLimit, context),
