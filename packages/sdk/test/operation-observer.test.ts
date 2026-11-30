@@ -23,6 +23,7 @@ import {
   type OperationObserverTransactionReceiptEvidence,
   type OperationObserverUserOperationReceiptEvidence,
 } from "../src/advanced.js";
+import { OaathRpcError } from "../src/cetane.js";
 
 const identity: OperationIdentity = {
   kind: "execution",
@@ -291,6 +292,11 @@ describe("OperationObserver", () => {
         type: "user_operation_receipt",
         chainId: identity.chainId,
         userOperationHash: replacementHash,
+        binding: {
+          entryPoint: identity.entryPoint,
+          account: identity.account,
+          nonce: identity.nonce,
+        },
       },
     ]);
     await observer.close();
@@ -601,6 +607,38 @@ describe("OperationObserver", () => {
     });
     expect(result).toMatchObject({ status: "unreadable", reason: "provider_unavailable" });
     expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  it("rejects malformed RPC receipt evidence without retrying or replacing the operation", async () => {
+    const adapter = fixture({
+      mutate(request, value) {
+        if (request.type === "user_operation_receipt") {
+          throw new OaathRpcError("oaath_rpc_evidence_invalid");
+        }
+        return value;
+      },
+    });
+    const operation = submitted();
+    const observer = createOperationObserver(adapter.capabilities);
+    try {
+      expect(
+        await observer.observeOperation({ operation, observedAt: 13, timeoutMs: 1_000 }),
+      ).toMatchObject({
+        status: "unreadable",
+        reason: "receipt_invalid",
+        operation: {
+          identity: operation.identity,
+          state: operation.state,
+          submission: operation.submission,
+        },
+      });
+      expect(adapter.requests.map((request) => request.type)).toEqual([
+        "chain_id",
+        "user_operation_receipt",
+      ]);
+    } finally {
+      await observer.close();
+    }
   });
 
   it("rejects a provider chain substitution before reading operation evidence", async () => {

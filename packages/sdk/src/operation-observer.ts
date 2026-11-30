@@ -19,6 +19,7 @@ import {
   type SupersededOperation,
   type UserOperationReference,
 } from "@oaath/protocol";
+import { OaathRpcError } from "./cetane/rpc.js";
 
 const ADDRESS = /^0x[0-9a-f]{40}$/u;
 const HASH = /^0x[0-9a-f]{64}$/u;
@@ -52,6 +53,8 @@ export type OperationObserverReadRequest =
       type: "user_operation_receipt";
       chainId: number;
       userOperationHash: `0x${string}`;
+      /** Exact identity for locating a UserOperationEvent without a transaction hint. */
+      binding?: Readonly<Pick<UserOperationReference, "entryPoint" | "account" | "nonce">>;
       /** Locates a direct receipt; its event and canonical inclusion still require verification. */
       transaction?: Readonly<{ hash: `0x${string}`; entryPoint: `0x${string}` }>;
     }>
@@ -766,6 +769,12 @@ function deadlineReader(capabilities: CapturedCapabilities, timeoutMs: number): 
       ]);
     } catch (error) {
       if (error instanceof TimeoutFailure) throw error;
+      if (
+        request.type === "user_operation_receipt" &&
+        error instanceof OaathRpcError &&
+        error.code === "oaath_rpc_evidence_invalid"
+      )
+        throw new EvidenceFailure("receipt_invalid");
       throw new ProviderFailure();
     } finally {
       if (timer !== undefined) clearTimeout(timer);
@@ -789,7 +798,13 @@ async function readVerifiedInclusion(
     userOperationHash: reference.userOperationHash,
     ...(transactionHash
       ? { transaction: { hash: transactionHash, entryPoint: reference.entryPoint } }
-      : {}),
+      : {
+          binding: {
+            entryPoint: reference.entryPoint,
+            account: reference.account,
+            nonce: reference.nonce,
+          },
+        }),
   });
   if (receiptValue === null) return null;
   const receipt = parseUserOperationReceipt(receiptValue, new WeakSet());
