@@ -1,5 +1,19 @@
 # @oaath/sdk
 
+## 0.4.0
+
+### Minor Changes
+
+- Permission requests use a flat input. Replace nested `permissions` with top-level `calls` in `connection.requestPermission`. Each call accepts four-byte selectors or canonical ABI signatures such as `transfer(address,uint256)`.
+
+  Configure chain bundlers and paymasters through the ordered `bundlerUrls` and `paymasterUrls` arrays. Replace `bundlerUrl` and `paymasterUrl` with those arrays when upgrading.
+
+  The SDK queues reads within each chain's request limits. With multiple endpoints configured, it races reads and accepts the first validated reply so healthy chains can proceed independently. When a bundler receipt is missing or unavailable, the SDK can observe the same operation through its verified EntryPoint event on the configured public chain RPC. Observation failures keep the original submission available for another status check.
+
+### Patch Changes
+
+- @oaath/protocol@0.4.0
+
 ## 0.3.14
 
 ### Patch Changes
