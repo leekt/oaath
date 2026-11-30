@@ -223,7 +223,7 @@ enable approval:
 import { createOAAth } from "@oaath/sdk";
 
 // Plain descriptors: createOAAth builds the default Cetane chain ports.
-const chains = { 143: { publicRpcUrls: [publicRpcUrl], bundlerUrl } };
+const chains = { 143: { publicRpcUrls: [publicRpcUrl], bundlerUrls: [bundlerUrl] } };
 const oaath = createOAAth({ chains, account: existingKernelAddress });
 const account = oaath.account(existingKernelAddress);
 const owner = account.owner(walletClient);
@@ -527,11 +527,11 @@ supported yet.
 
 ## Chain ports
 
-`createOAAth` builds these default ports from plain `chains` descriptors
-(`OaathChainDescriptor`) with the default request budget. To set the budget,
-retries, or `fetch`, or to reuse the ports elsewhere, build them explicitly and
-pass the array as `chains`; any `OaathChainCapability[]` is accepted the same
-way as a custom override:
+`createOAAth` builds default ports from plain `chains` descriptors
+(`OaathChainDescriptor`). Set the budget, retries, or `fetch` with `rpcOptions`.
+A descriptor can provide a public `transport: { request }` with the same chain
+check and request limits. To reuse ports elsewhere, build them explicitly and
+pass the array as `chains`. This also accepts a custom `OaathChainCapability[]`.
 
 ```ts
 import { createCetaneChainPorts } from "@oaath/sdk/cetane";
@@ -539,8 +539,8 @@ import { createCetaneChainPorts } from "@oaath/sdk/cetane";
 const chains = createCetaneChainPorts({
   480: {
     publicRpcUrls: [publicRpcUrl, backupPublicRpcUrl],
-    bundlerUrl,
-    paymasterUrl, // optional registered ERC-7677 service
+    bundlerUrls: [bundlerUrl, backupBundlerUrl],
+    paymasterUrls: [paymasterUrl], // optional registered ERC-7677 service
   },
 }, {
   retry: { attempts: 3 },
@@ -553,7 +553,7 @@ const chains = createCetaneChainPorts({
 Account reads, nonce, fees, finalized usage, and transaction/block evidence use
 the public pool. Each endpoint must report the configured chain. The bundler
 receives only ERC-4337 discovery, estimation, submission, and operation-receipt
-calls; paymaster methods go only to `paymasterUrl`. Usage comes from the pinned
+calls. Paymaster methods use `paymasterUrls`. Usage comes from the pinned
 RateLimitPolicy at an exact finalized canonical block. An unavailable or absent
 policy contract is not zero usage. RPCs must support `finalized` and EIP-1898
 block-hash reads. The default quote uses nonce namespace zero and Cetane's fee
@@ -562,10 +562,12 @@ estimation. Existing gas-floor configuration can be supplied as `gas` per chain.
 Read failures such as HTTP 429/5xx, invalid JSON, and timeouts try other configured
 endpoints. With multiple eligible endpoints, a pending read starts another
 endpoint after 150 ms by default. The first usable read cancels the others.
-Defaults are three attempts, 100 ms between attempts, and a 10-second deadline per request.
-Submissions, estimates, and paymaster stages make one attempt. A send timeout or
-ambiguous response remains uncertain and is never resubmitted. The default
-route uses the bundler, with no EOA fee payer or replacement-transaction indexer.
+Defaults are three attempts, 100 ms between attempts, and a 10-second deadline
+per request. Estimation and sponsorship can use eligible alternate endpoints.
+A send timeout or ambiguous response leaves the attempt uncertain. A conclusive
+pre-acceptance rejection is required to try another bundler with the same
+signed operation. Receipt lookup can check the EntryPoint event for that
+operation through the public RPC.
 
 Identical concurrent reads within one pool share a request and its bounded
 retry sequence. Concurrent endpoint chain checks also share a request. Entries
@@ -579,14 +581,14 @@ and retries across all configured chains; exhaustion throws `OaathRpcError` with
 `oaath_rpc_budget_exhausted`. Identical in-flight reads share one concurrency slot.
 Each chain queues work above its concurrency limit. Recreating ports starts a
 new budget. Recover existing operations for observation. RPC diagnostics expose
-structured attempt codes and endpoint hosts. An optional `fetch(Request)` can supply an
-application transport or local test fixture. Construction performs no I/O.
+structured attempt codes and endpoint hosts. An optional `fetch(Request)` can
+supply an application transport or local test fixture. Construction performs no I/O.
 
-With `paymasterUrl`, the chain gets `sponsorship: { kind: "erc7677", url }`,
-whose public service identity omits the query and trailing slash. Use that
+With `paymasterUrls`, the chain gets `sponsorship: { kind: "erc7677", url }`.
+Its public service identity comes from the first URL without its query and trailing slash. Use that
 identity in a requested `paymasterService` capability or a call's `payer.url`;
-transport still calls the exact configured endpoint, including its query
-parameters. A chain capability sets at most one optional `sponsorship`: either
+transport calls the exact configured endpoints of that service, including
+their query parameters. A chain capability sets at most one optional `sponsorship`: either
 `{ kind: "erc7677", url, request, estimate }` or `{ kind: "erc7902-static",
 configurationHash }`, where the hash comes from
 `hashErc7902StaticPaymasterConfiguration`. Omit it for no sponsorship.
@@ -596,11 +598,11 @@ example [bundle_rs](https://github.com/zerodevapp/bundle_rs) in its default
 fast mode): every quoted operation carries `maxFeePerGas = 0` and
 `maxPriorityFeePerGas = 0`, so the account needs no balance and no paymaster.
 Gas limits still come from the bundler's `eth_estimateUserOperationGas`. It
-requires `bundlerUrl`, and setting it together with `paymasterUrl` throws
+requires `bundlerUrls`, and setting it together with `paymasterUrls` throws
 `oaath_rpc_config_invalid`.
 
 `bundlerHeaders` (for example `{ "x-api-key": key }`) are sent only to the
-chain's `bundlerUrl`, never to read or paymaster URLs, and `headers` are sent
+chain's `bundlerUrls`, never to read or paymaster URLs, and `headers` are sent
 only to read URLs. Both are captured at construction; values that are not
 strings or that contain CR/LF throw `oaath_rpc_config_invalid`.
 
@@ -697,7 +699,7 @@ import { createUserOperationObserver } from "@oaath/sdk/advanced";
 import { createCetaneChainPorts } from "@oaath/sdk/cetane";
 
 const [port] = createCetaneChainPorts({
-  [chainId]: { publicRpcUrls: [rpcUrl], bundlerUrl },
+  [chainId]: { publicRpcUrls: [rpcUrl], bundlerUrls: [bundlerUrl] },
 }, { retry: { attempts: 1 }, timeoutMs: 8_000, maxRequests: 96 });
 const observer = createUserOperationObserver(port.observation);
 try {

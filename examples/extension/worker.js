@@ -101,7 +101,7 @@ async function initializeRealm(origin, configured, previous) {
     chains: {
       [configured.chain]: {
         publicRpcUrls: [configured.rpcUrl],
-        ...(configured.bundlerUrl ? { bundlerUrl: configured.bundlerUrl } : {}),
+        ...(configured.bundlerUrl ? { bundlerUrls: [configured.bundlerUrl] } : {}),
       },
     },
     approvals: { kind: "oauth", issuer: configured.issuer, clientId, redirectUri, launch },

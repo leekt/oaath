@@ -21,8 +21,8 @@ import {
 const config = {
   143: {
     publicRpcUrls: ["https://public-a.test", "https://public-b.test"],
-    bundlerUrl: "https://bundler.test",
-    paymasterUrl: "https://paymaster.test",
+    bundlerUrls: ["https://bundler.test"],
+    paymasterUrls: ["https://paymaster.test"],
   },
 };
 const rpc = (id: number, result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
@@ -235,7 +235,7 @@ describe("default viem chain ports", () => {
   it("routes paymaster calls only to their registered URL and never retries them", async () => {
     let calls = 0;
     const [chain] = createCetaneChainPorts(
-      { 143: { ...config[143], paymasterUrl: "https://paymaster.test?project=demo" } },
+      { 143: { ...config[143], paymasterUrls: ["https://paymaster.test?project=demo"] } },
       {
         fetch: async (request) => {
           calls += 1;
@@ -345,7 +345,7 @@ describe("relay-paid chain ports", () => {
       {
         [CHAIN_ID]: {
           publicRpcUrls: ["https://public.test"],
-          bundlerUrl: "https://bundler.test",
+          bundlerUrls: ["https://bundler.test"],
           ...(relayPaysGas ? { relayPaysGas } : {}),
         },
       },
@@ -421,9 +421,9 @@ describe("relay-paid chain ports", () => {
   it("refuses a relay-paid chain with a paymaster, without a bundler, or with a non-boolean", () => {
     const publicRpcUrls = ["https://public.test"];
     for (const chain of [
-      { publicRpcUrls, bundlerUrl: "https://bundler.test", paymasterUrl: "https://pm.test" },
+      { publicRpcUrls, bundlerUrls: ["https://bundler.test"], paymasterUrls: ["https://pm.test"] },
       { publicRpcUrls },
-      { publicRpcUrls, bundlerUrl: "https://bundler.test", relayPaysGas: "true" },
+      { publicRpcUrls, bundlerUrls: ["https://bundler.test"], relayPaysGas: "true" },
     ])
       expect(() =>
         createCetaneChainPorts({
@@ -475,7 +475,7 @@ describe("bundler headers", () => {
 
   it("sends bundler headers only to the bundler and read headers only to reads", async () => {
     const { chain, seen, probe } = fixture();
-    await chain.observation.read({ type: "chain_id" } as never);
+    await chain.observation.read({ type: "chain_id", chainId: 143 });
     await probe();
     const sponsorship = chain.sponsorship;
     if (sponsorship?.kind !== "erc7677") throw new Error("expected ERC-7677 sponsorship");
@@ -500,10 +500,14 @@ describe("bundler headers", () => {
     const publicRpcUrls = ["https://public.test"];
     const bundlerUrl = "https://bundler.test";
     for (const chain of [
-      { publicRpcUrls, bundlerUrl, bundlerHeaders: { "x-api-key": 1 } },
-      { publicRpcUrls, bundlerUrl, bundlerHeaders: { "x-api-key": "a\r\nx-other: b" } },
-      { publicRpcUrls, bundlerUrl, bundlerHeaders: { "x-api-key": "key\n" } },
-      { publicRpcUrls, bundlerUrl, bundlerHeaders: "x-api-key" },
+      { publicRpcUrls, bundlerUrls: [bundlerUrl], bundlerHeaders: { "x-api-key": 1 } },
+      {
+        publicRpcUrls,
+        bundlerUrls: [bundlerUrl],
+        bundlerHeaders: { "x-api-key": "a\r\nx-other: b" },
+      },
+      { publicRpcUrls, bundlerUrls: [bundlerUrl], bundlerHeaders: { "x-api-key": "key\n" } },
+      { publicRpcUrls, bundlerUrls: [bundlerUrl], bundlerHeaders: "x-api-key" },
       { publicRpcUrls, bundlerHeaders: { "x-api-key": secret } },
     ])
       expect(() => createCetaneChainPorts({ 143: chain as never })).toThrow(

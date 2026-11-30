@@ -463,7 +463,7 @@ export interface OaathChainCapability {
   readonly gas?: Readonly<KernelGasPolicy>;
   readonly chainId: number;
   readonly reads: {
-    readonly read: (request: KernelReadRequest) => Promise<unknown>;
+    readonly read: (request: KernelReadRequest, signal?: AbortSignal) => Promise<unknown>;
   };
   readonly observation: OperationObserverCapabilities;
   /**

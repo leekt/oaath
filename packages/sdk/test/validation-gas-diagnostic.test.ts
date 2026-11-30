@@ -27,8 +27,8 @@ function fixture(data: unknown = revert(), onSend = false) {
     {
       [CHAIN_ID]: {
         publicRpcUrls: ["https://public.test"],
-        bundlerUrl: "https://bundler.test",
-        paymasterUrl: "https://paymaster.test",
+        bundlerUrls: ["https://bundler.test"],
+        paymasterUrls: ["https://paymaster.test"],
       },
     },
     {

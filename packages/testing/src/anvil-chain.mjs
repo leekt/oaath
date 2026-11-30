@@ -49,7 +49,7 @@ export async function createAnvilChain(chainId, options = {}) {
     });
     // Use only the public read port here; this fixture owns submission below.
     const reads = createCetaneChainPorts({
-      [chainId]: { publicRpcUrls: [chain.url], bundlerUrl: chain.url },
+      [chainId]: { publicRpcUrls: [chain.url], bundlerUrls: [chain.url] },
     })[0].reads;
     const feePayerBalance = await chain.client.getBalance({ address: stack.submitter.address });
     const sends = [];

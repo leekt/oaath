@@ -22,8 +22,12 @@ function rejectingChain(answer: BundlerAnswer) {
   const base = createChainFixture();
   let wireSends = 0;
   let receiptReads = 0;
+  const bundlerUrls = ["https://bundler.test"];
+  if (answer !== "rpc-error") bundlerUrls.push("https://backup.test");
   const [ports] = createCetaneChainPorts(
-    { [CHAIN_ID]: { publicRpcUrls: ["https://public.test"], bundlerUrl: "https://bundler.test" } },
+    {
+      [CHAIN_ID]: { publicRpcUrls: ["https://public.test"], bundlerUrls },
+    },
     {
       retry: { attempts: 3, delayMs: 0 },
       timeoutMs: 20,

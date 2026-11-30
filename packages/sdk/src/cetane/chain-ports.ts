@@ -15,11 +15,7 @@ import type {
   OaathQuoteRequest,
   OaathUsageRequest,
 } from "../client/grant-handle.js";
-import {
-  createKernelReads,
-  type KernelReadClient,
-  type KernelReads,
-} from "../kernel/deployment/account.js";
+import { createKernelReads, type KernelReadClient } from "../kernel/deployment/account.js";
 import { encodeKernelV33NonceKey } from "../kernel/deployment/v33-operation.js";
 import { captureKernelGasPolicy, type KernelGasPolicy } from "../kernel/gas-policy.js";
 import { resolvePolicyModule } from "../kernel/modules.js";
@@ -35,45 +31,50 @@ import type { Erc7677EstimationUserOperationV07 } from "../provider/erc7677.js";
 import type { OaathBundlerProbeRequest } from "../routing/erc4337/bundler.js";
 import {
   type CetaneChainPortOptions,
+  type CustomRpcRequest,
   evidence,
   integer,
   invalid,
+  isRpcUnavailable,
   OaathRpcError,
   object,
   quantity,
   type RpcRequest,
   record,
   rpcOwner,
-  url,
+  unavailableRead,
   urls,
 } from "./rpc.js";
 
 export interface CetaneChainPortConfiguration {
-  readonly publicRpcUrls: readonly string[];
+  readonly publicRpcUrls?: readonly string[];
+  /** Overrides the public HTTP endpoints. The SDK bounds its wait and request count. */
+  readonly transport?: Readonly<{ request: CustomRpcRequest }>;
   /** Read endpoint headers only; never sent to bundler/paymaster URLs. Captured at construction. */
   readonly headers?: Readonly<Record<string, string>>;
   /** Omit for public-chain reads and direct-receipt observation without a submission route. */
-  readonly bundlerUrl?: string;
+  readonly bundlerUrls?: readonly string[];
   /**
    * Bundler endpoint headers only (for example `x-api-key`); never sent to read
    * or paymaster URLs. Captured at construction; values never appear in errors.
    */
   readonly bundlerHeaders?: Readonly<Record<string, string>>;
-  readonly paymasterUrl?: string;
+  /** Ordered endpoints of the registered paymaster, whose first URL names the service. */
+  readonly paymasterUrls?: readonly string[];
   /**
    * The bundler pays chain gas itself (a relay such as bundle_rs in fast mode).
    * Fees come from Cetane's relay-paid policy (`chain.fees.relayPaysGas`):
    * every quoted operation carries `maxFeePerGas = 0` and
    * `maxPriorityFeePerGas = 0`, so the account needs no funds and no paymaster.
    * Gas limits still come from the bundler's `eth_estimateUserOperationGas`.
-   * Requires `bundlerUrl`; refused together with `paymasterUrl`.
+   * Requires `bundlerUrls`; refused together with `paymasterUrls`.
    */
   readonly relayPaysGas?: boolean;
   readonly gas?: Readonly<KernelGasPolicy>;
 }
 
 export interface CetaneChainCapability extends OaathChainCapability {
-  readonly reads: KernelReads;
+  readonly reads: OaathChainCapability["reads"];
 }
 
 const PUBLIC_METHODS = [
@@ -84,9 +85,11 @@ const PUBLIC_METHODS = [
   "eth_gasPrice",
   "eth_maxPriorityFeePerGas",
   "eth_feeHistory",
+  "eth_blockNumber",
   "eth_getBlockByNumber",
   "eth_getTransactionByHash",
   "eth_getTransactionReceipt",
+  "eth_getLogs",
 ];
 // eth_chainId and eth_supportedEntryPoints are ERC-4337 discovery methods.
 const BUNDLER_METHODS = [
@@ -106,6 +109,7 @@ const USER_OPERATION_EVENT = keccak256(
     `${eventAbi.name}(${eventAbi.inputs.map(({ type }) => type).join(",")})`,
   ),
 );
+const RECEIPT_LOOKBACK = 1_000n;
 const RATE_ABI = parseAbi([
   "function status(bytes32 id, address account) view returns (uint8)",
   "function rateLimitConfigs(bytes32 id, address account) view returns (uint48 interval, uint48 count, uint48 startAt)",
@@ -126,6 +130,48 @@ function hex(value: unknown): `0x${string}` {
 function address(value: unknown): `0x${string}` {
   const result = hex(value);
   return result.length === 42 ? result : evidence();
+}
+function hash(value: unknown): `0x${string}` {
+  const result = hex(value);
+  return result.length === 66 ? result : evidence();
+}
+
+function validatePublicResult(method: string, raw: unknown) {
+  switch (method) {
+    case "eth_getCode":
+    case "eth_getStorageAt":
+    case "eth_call":
+      hex(raw);
+      break;
+    case "eth_blockNumber":
+    case "eth_gasPrice":
+    case "eth_maxPriorityFeePerGas":
+      quantity(raw);
+      break;
+    case "eth_getBlockByNumber": {
+      if (raw === null) break;
+      const block = object(raw);
+      hash(block.hash);
+      quantity(block.number);
+      break;
+    }
+    case "eth_getTransactionByHash":
+      if (raw !== null) hash(object(raw).hash);
+      break;
+    case "eth_getTransactionReceipt": {
+      if (raw === null) break;
+      const receipt = object(raw);
+      hash(receipt.transactionHash);
+      hash(receipt.blockHash);
+      quantity(receipt.blockNumber);
+      quantity(receipt.status);
+      if (!Array.isArray(receipt.logs)) evidence();
+      break;
+    }
+    case "eth_feeHistory":
+      object(raw);
+      break;
+  }
 }
 function word(value: unknown): bigint {
   const data = hex(value);
@@ -198,11 +244,124 @@ function estimated(raw: unknown) {
   };
 }
 
-/** A transaction hint locates an event; OperationObserver still verifies every inclusion fact. */
-async function directReceipt(
-  publicRpc: RpcRequest,
-  request: Extract<OperationObserverReadRequest, { type: "user_operation_receipt" }>,
+type ReceiptRequest = Extract<OperationObserverReadRequest, { type: "user_operation_receipt" }>;
+
+function bindReceipt(
+  request: ReceiptRequest,
+  receipt: { userOperationHash: string; entryPoint: string; sender: string; nonce: string },
 ) {
+  const binding = request.binding;
+  if (
+    receipt.userOperationHash !== request.userOperationHash ||
+    (binding &&
+      (receipt.entryPoint !== binding.entryPoint ||
+        receipt.sender !== binding.account ||
+        quantity(receipt.nonce).toString() !== binding.nonce))
+  )
+    throw new OaathRpcError("oaath_rpc_evidence_invalid");
+}
+
+function bundlerReceipt(raw: unknown, request: ReceiptRequest) {
+  if (raw === null) return null;
+  const value = object(raw);
+  const receipt = object(value.receipt);
+  if (typeof value.success !== "boolean") return evidence();
+  const result = {
+    userOperationHash: hash(value.userOpHash),
+    entryPoint: address(value.entryPoint),
+    sender: address(value.sender),
+    nonce: toHex(quantity(value.nonce)),
+    paymaster: value.paymaster === undefined ? ZERO_ADDRESS : address(value.paymaster),
+    actualGasCost: toHex(quantity(value.actualGasCost)),
+    actualGasUsed: toHex(quantity(value.actualGasUsed)),
+    success: value.success,
+    transactionHash: hash(receipt.transactionHash),
+    blockNumber: toHex(quantity(receipt.blockNumber)),
+    blockHash: hash(receipt.blockHash),
+  };
+  bindReceipt(request, result);
+  return result;
+}
+
+async function logReceipt(publicRpc: RpcRequest, request: ReceiptRequest) {
+  const binding = request.binding;
+  if (!binding) return evidence();
+  const entryPoint = address(binding.entryPoint);
+  const userOperationHash = hash(request.userOperationHash);
+  try {
+    const head = quantity(await publicRpc("eth_blockNumber"));
+    const from = head >= RECEIPT_LOOKBACK ? head - RECEIPT_LOOKBACK + 1n : 0n;
+    return await publicRpc(
+      "eth_getLogs",
+      [
+        {
+          address: entryPoint,
+          topics: [USER_OPERATION_EVENT, userOperationHash],
+          fromBlock: toHex(from),
+          toBlock: toHex(head),
+        },
+      ],
+      true,
+      {
+        parse(raw) {
+          if (!Array.isArray(raw) || raw.length > 1) return evidence();
+          if (raw.length === 0) return null;
+          const log = object(raw[0]);
+          const blockNumber = quantity(log.blockNumber);
+          if (
+            address(log.address) !== entryPoint ||
+            log.removed !== false ||
+            blockNumber < from ||
+            blockNumber > head ||
+            !Array.isArray(log.topics) ||
+            log.topics.length !== 4 ||
+            hash(log.topics[0]) !== USER_OPERATION_EVENT
+          )
+            return evidence();
+          const event = userOperationEvent(log);
+          const result = {
+            userOperationHash: hash(event.userOpHash),
+            entryPoint,
+            sender: address(event.sender),
+            nonce: toHex(event.nonce),
+            paymaster: address(event.paymaster),
+            actualGasCost: toHex(event.actualGasCost),
+            actualGasUsed: toHex(event.actualGasUsed),
+            success: event.success,
+            transactionHash: hash(log.transactionHash),
+            blockNumber: toHex(blockNumber),
+            blockHash: hash(log.blockHash),
+          };
+          bindReceipt(request, result);
+          // The OperationObserver rebinds this candidate to the transaction,
+          // its receipt and the canonical block before claiming inclusion.
+          return result;
+        },
+      },
+    );
+  } catch (error) {
+    if (error instanceof OaathRpcError && error.code === "oaath_rpc_rejected")
+      throw unavailableRead(error);
+    throw error;
+  }
+}
+
+function userOperationEvent(log: Record<string, unknown>) {
+  try {
+    const event = decodeEventLog({
+      abi: entryPointAbi,
+      topics: log.topics as [`0x${string}`, ...`0x${string}`[]],
+      data: hex(log.data),
+    });
+    if (event.eventName === "UserOperationEvent") return event.args;
+  } catch {
+    return evidence();
+  }
+  return evidence();
+}
+
+/** A transaction hint locates an event; OperationObserver still verifies every inclusion fact. */
+async function directReceipt(publicRpc: RpcRequest, request: ReceiptRequest) {
   const hint = request.transaction;
   if (hint === undefined) return evidence();
   const raw = await publicRpc("eth_getTransactionReceipt", [hint.hash]);
@@ -224,27 +383,16 @@ async function directReceipt(
     )
       continue;
     if (result !== null) return evidence();
-    const event = (() => {
-      try {
-        return decodeEventLog({
-          abi: entryPointAbi,
-          topics: log.topics as [`0x${string}`, ...`0x${string}`[]],
-          data: hex(log.data),
-        });
-      } catch {
-        return evidence();
-      }
-    })();
-    if (event.eventName !== "UserOperationEvent") return evidence();
+    const event = userOperationEvent(log);
     result = {
-      userOperationHash: hex(event.args.userOpHash),
+      userOperationHash: hex(event.userOpHash),
       entryPoint: hint.entryPoint,
-      sender: address(event.args.sender),
-      nonce: toHex(event.args.nonce),
-      paymaster: address(event.args.paymaster),
-      actualGasCost: toHex(event.args.actualGasCost),
-      actualGasUsed: toHex(event.args.actualGasUsed),
-      success: event.args.success,
+      sender: address(event.sender),
+      nonce: toHex(event.nonce),
+      paymaster: address(event.paymaster),
+      actualGasCost: toHex(event.actualGasCost),
+      actualGasUsed: toHex(event.actualGasUsed),
+      success: event.success,
       transactionHash: hint.hash,
       blockNumber: toHex(quantity(receipt.blockNumber)),
       blockHash: hex(receipt.blockHash),
@@ -253,31 +401,30 @@ async function directReceipt(
   return result;
 }
 
-function observer(publicRpc: RpcRequest, bundler: RpcRequest) {
+function observer(chainId: number, publicRpc: RpcRequest, bundler: RpcRequest | null) {
   return Object.freeze({
     async read(request: OperationObserverReadRequest): Promise<unknown> {
+      if (request.chainId !== chainId) throw new OaathRpcError("oaath_rpc_wrong_chain");
       switch (request.type) {
         case "chain_id":
           return Number(quantity(await publicRpc("eth_chainId")));
         case "user_operation_receipt": {
           if (request.transaction !== undefined) return directReceipt(publicRpc, request);
-          const raw = await bundler("eth_getUserOperationReceipt", [request.userOperationHash]);
-          if (raw === null) return null;
-          const value = object(raw);
-          const receipt = object(value.receipt);
-          return {
-            userOperationHash: hex(value.userOpHash),
-            entryPoint: address(value.entryPoint),
-            sender: address(value.sender),
-            nonce: toHex(quantity(value.nonce)),
-            paymaster: value.paymaster === undefined ? ZERO_ADDRESS : address(value.paymaster),
-            actualGasCost: toHex(quantity(value.actualGasCost)),
-            actualGasUsed: toHex(quantity(value.actualGasUsed)),
-            success: value.success,
-            transactionHash: hex(receipt.transactionHash),
-            blockNumber: toHex(quantity(receipt.blockNumber)),
-            blockHash: hex(receipt.blockHash),
-          };
+          if (bundler) {
+            try {
+              return await bundler(
+                "eth_getUserOperationReceipt",
+                [request.userOperationHash],
+                true,
+                {
+                  parse: (raw) => bundlerReceipt(raw, request),
+                },
+              );
+            } catch (error) {
+              if (!isRpcUnavailable(error)) throw error;
+            }
+          }
+          return logReceipt(publicRpc, request);
         }
         case "transaction":
         case "transaction_execution":
@@ -464,9 +611,10 @@ export function createCetaneChainPorts(
       const config = record(value, [
         "publicRpcUrls",
         "headers",
-        "bundlerUrl",
+        "transport",
+        "bundlerUrls",
         "bundlerHeaders",
-        "paymasterUrl",
+        "paymasterUrls",
         "relayPaysGas",
         "gas",
       ]);
@@ -474,21 +622,33 @@ export function createCetaneChainPorts(
         return invalid();
       const relayPaysGas = config.relayPaysGas === true;
       // A relay-paid chain has exactly one payer: the bundler.
-      if (relayPaysGas && (config.paymasterUrl !== undefined || config.bundlerUrl === undefined))
+      if (relayPaysGas && (config.paymasterUrls !== undefined || config.bundlerUrls === undefined))
         return invalid();
-      if (config.bundlerHeaders !== undefined && config.bundlerUrl === undefined) return invalid();
+      if (config.bundlerHeaders !== undefined && config.bundlerUrls === undefined) return invalid();
+      const publicUrls =
+        config.publicRpcUrls === undefined ? undefined : urls(config.publicRpcUrls);
+      let transport: CustomRpcRequest | undefined;
+      if (config.transport !== undefined) {
+        const { request } = record(config.transport, ["request"]);
+        if (typeof request !== "function") return invalid();
+        transport = (request as CustomRpcRequest).bind(config.transport);
+      }
+      const publicSource = transport ?? publicUrls;
+      if (!publicSource) return invalid();
       const publicRpc = owner.pool(
-        urls(config.publicRpcUrls),
+        publicSource,
         chainId,
         PUBLIC_METHODS,
         true,
         config.headers as Readonly<Record<string, string>> | undefined,
+        validatePublicResult,
       );
+      const bundlerUrls = config.bundlerUrls === undefined ? null : urls(config.bundlerUrls);
       const bundlerRpc =
-        config.bundlerUrl === undefined
+        bundlerUrls === null
           ? null
           : owner.pool(
-              [url(config.bundlerUrl)],
+              bundlerUrls,
               chainId,
               BUNDLER_METHODS,
               true,
@@ -498,13 +658,13 @@ export function createCetaneChainPorts(
         if (!bundlerRpc) throw new OaathRpcError("oaath_rpc_bundler_unavailable");
         return bundlerRpc;
       }
-      const bundler: RpcRequest = async (...args) => requireBundler()(...args);
-      const paymasterUrl = config.paymasterUrl === undefined ? null : url(config.paymasterUrl);
+      const paymasterUrls = config.paymasterUrls === undefined ? [] : urls(config.paymasterUrls);
+      const paymasterUrl = paymasterUrls[0];
       const paymaster =
-        paymasterUrl === null
+        paymasterUrl === undefined
           ? null
           : owner.pool(
-              [paymasterUrl],
+              paymasterUrls,
               chainId,
               ["pm_getPaymasterStubData", "pm_getPaymasterData"],
               false,
@@ -524,44 +684,50 @@ export function createCetaneChainPorts(
             publicRpc(method, params as readonly unknown[] | undefined),
         }),
       });
-      const readClient: KernelReadClient = {
-        getChainId: async () => Number(quantity(await publicRpc("eth_chainId"))),
-        getCode: async ({ address }) => hex(await publicRpc("eth_getCode", [address, "latest"])),
-        getStorageAt: async ({ address, slot }) =>
-          hex(await publicRpc("eth_getStorageAt", [address, slot, "latest"])),
-        getBlock: async ({ blockNumber, blockTag }) => {
-          const value = object(
-            await publicRpc("eth_getBlockByNumber", [
-              blockNumber === undefined ? blockTag : toHex(blockNumber),
-              false,
-            ]),
-          );
-          return { number: quantity(value.number), hash: hex(value.hash) };
-        },
-        call: async ({ to, data, blockNumber, blockTag }) => ({
-          data: hex(
-            await publicRpc("eth_call", [
-              { to, data },
-              blockNumber === undefined ? (blockTag ?? "latest") : toHex(blockNumber),
-            ]),
-          ),
-        }),
-      };
-      const reads = createKernelReads(readClient);
-      const observation = observer(publicRpc, bundler);
+      function kernelReads(signal?: AbortSignal) {
+        const read = (method: string, params?: readonly unknown[]) =>
+          publicRpc(method, params, true, { signal });
+        const readClient: KernelReadClient = {
+          getChainId: async () => Number(quantity(await read("eth_chainId"))),
+          getCode: async ({ address }) => hex(await read("eth_getCode", [address, "latest"])),
+          getStorageAt: async ({ address, slot }) =>
+            hex(await read("eth_getStorageAt", [address, slot, "latest"])),
+          getBlock: async ({ blockNumber, blockTag }) => {
+            const value = object(
+              await read("eth_getBlockByNumber", [
+                blockNumber === undefined ? blockTag : toHex(blockNumber),
+                false,
+              ]),
+            );
+            return { number: quantity(value.number), hash: hex(value.hash) };
+          },
+          call: async ({ to, data, blockNumber, blockTag }) => ({
+            data: hex(
+              await read("eth_call", [
+                { to, data },
+                blockNumber === undefined ? (blockTag ?? "latest") : toHex(blockNumber),
+              ]),
+            ),
+          }),
+        };
+        return createKernelReads(readClient);
+      }
+      const defaultReads = kernelReads();
+      const reads: OaathChainCapability["reads"] = Object.freeze({
+        read: (request, signal) => (signal ? kernelReads(signal) : defaultReads).read(request),
+      });
+      const observation = observer(chainId, publicRpc, bundlerRpc);
 
       async function estimate(
         prepared: Readonly<PreparedUserOperation>,
         userOperation: Readonly<Erc7677EstimationUserOperationV07>,
       ) {
         if (prepared.chainId !== chainId) return invalid();
-        // An estimate may allocate provider resources; sponsorship invokes this stage once.
-        return estimated(
-          await bundler(
-            "eth_estimateUserOperationGas",
-            [userOperation, prepared.entryPoint.address],
-            false,
-          ),
+        return requireBundler()(
+          "eth_estimateUserOperationGas",
+          [userOperation, prepared.entryPoint.address],
+          true,
+          { parse: estimated },
         );
       }
       async function quote(request: Readonly<OaathQuoteRequest>) {
@@ -659,12 +825,19 @@ export function createCetaneChainPorts(
                   bundler: Object.freeze({
                     async probe(request: Readonly<OaathBundlerProbeRequest>) {
                       if (request.chainId !== chainId) return invalid();
-                      const supported = await bundler("eth_supportedEntryPoints");
-                      if (!Array.isArray(supported)) return evidence();
+                      const supported = await bundlerRpc("eth_supportedEntryPoints", [], true, {
+                        parse(raw) {
+                          if (!Array.isArray(raw) || raw.length > 32) return evidence();
+                          const entryPoints = raw.map(address);
+                          if (bundlerUrls!.length > 1 && !entryPoints.includes(request.entryPoint))
+                            return evidence();
+                          return entryPoints;
+                        },
+                      });
                       return {
                         accepting: true,
                         chainId,
-                        supportedEntryPoints: supported.map(address),
+                        supportedEntryPoints: supported,
                       };
                     },
                   }),
@@ -673,7 +846,7 @@ export function createCetaneChainPorts(
         ),
         submission: Object.freeze({
           async open(request: Parameters<OaathChainCapability["submission"]["open"]>[0]) {
-            requireBundler();
+            const bundler = requireBundler();
             const prepared = parsePreparedUserOperation(request.prepared);
             const signature = hex(request.signature);
             if (prepared.chainId !== chainId || request.route !== "erc4337-bundler")
@@ -707,19 +880,18 @@ export function createCetaneChainPorts(
           if (request.chainId !== chainId) return invalid();
           return usage(publicRpc, request);
         },
-        ...(paymaster === null || paymasterUrl === null
+        ...(paymaster === null || paymasterUrl === undefined
           ? {}
           : {
               sponsorship: Object.freeze({
                 kind: "erc7677" as const,
-                // Service identity excludes endpoint credentials; requests still
-                // use the exact configured transport URL captured above.
+                // The registered service identity excludes the URL query.
                 url: `${new URL(paymasterUrl).origin}${new URL(paymasterUrl).pathname}`.replace(
                   /\/$/u,
                   "",
                 ),
                 request: (request: Parameters<Erc7677ChainSponsorship["request"]>[0]) =>
-                  paymaster(request.method, request.params, false),
+                  paymaster(request.method, request.params),
                 estimate: (request: Parameters<Erc7677ChainSponsorship["estimate"]>[0]) =>
                   estimate(parsePreparedUserOperation(request.prepared), request.userOperation),
               }),

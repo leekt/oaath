@@ -139,7 +139,7 @@ export function connect(provider: { request: (request: RpcRequest) => Promise<un
     signMessage: ({ message }) => client.request({ method: "personal_sign", params: [message.raw, owner] }),
     signTypedData: (request) => client.request({ method: "eth_signTypedData_v4", params: [owner, JSON.stringify(request, (_, value) => typeof value === "bigint" ? value.toString() : value)] }),
   };
-  const config: OaathWalletOptions = { approvals: { kind: "wallet", owner: wallet, onApproval: async (review: Readonly<OaathWalletApprovalReview>) => { void review.policy; } }, account, chains: { 143: { publicRpcUrls: ["http://localhost:8545"], bundlerUrl: "http://localhost:8546" } } };
+  const config: OaathWalletOptions = { approvals: { kind: "wallet", owner: wallet, onApproval: async (review: Readonly<OaathWalletApprovalReview>) => { void review.policy; } }, account, chains: { 143: { publicRpcUrls: ["http://localhost:8545"], bundlerUrls: ["http://localhost:8546"] } } };
   return createOAAth(config);
 }
 `,

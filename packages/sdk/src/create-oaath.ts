@@ -42,7 +42,10 @@ import {
   type OaathBinding,
   type OaathBindingInput,
 } from "./client/binding.js";
-import { withDefaultChainPorts } from "./client/chain-descriptors.js";
+import {
+  type OaathDefaultChainPortOptions,
+  withDefaultChainPorts,
+} from "./client/chain-descriptors.js";
 import {
   createConnection,
   forwardApprovedPermission,
@@ -235,7 +238,7 @@ function localKeyIds(value: unknown, context: CaptureContext): readonly string[]
  * One constructor. The approval source is an optional setting:
  *
  * ```ts
- * const chains = { 143: { publicRpcUrls: [rpcUrl], bundlerUrl } };         // default Cetane ports
+ * const chains = { 143: { publicRpcUrls: [rpcUrl], bundlerUrls: [bundlerUrl] } };
  * createOAAth({ chains, account });                                        // owner-only execution
  * createOAAth({ chains, account, approvals: { kind: "wallet", owner } });  // wallet-approved Grants
  * createOAAth({ chains, approvals: { kind: "oauth", issuer, clientId, redirectUri } }); // portal-approved
@@ -251,9 +254,15 @@ function localKeyIds(value: unknown, context: CaptureContext): readonly string[]
  * A configuration carrying `binding` is the injected composition, whose
  * `approve` supplies the owner's decision.
  */
-export function createOAAth(options: OaathWalletOptions): Readonly<OaathWalletApprovalClient>;
-export function createOAAth(options: OaathOAuthOptions): Readonly<OaathOAuthClient>;
-export function createOAAth(options: OaathOwnerOptions): Readonly<OaathOwnerClient>;
+export function createOAAth(
+  options: OaathWalletOptions & OaathDefaultChainPortOptions,
+): Readonly<OaathWalletApprovalClient>;
+export function createOAAth(
+  options: OaathOAuthOptions & OaathDefaultChainPortOptions,
+): Readonly<OaathOAuthClient>;
+export function createOAAth(
+  options: OaathOwnerOptions & OaathDefaultChainPortOptions,
+): Readonly<OaathOwnerClient>;
 export function createOAAth(configuration: OaathConfiguration): Readonly<Oaath>;
 export function createOAAth(value: unknown): Readonly<Oaath | OaathOAuthClient | OaathOwnerClient> {
   const record = captureRecord(

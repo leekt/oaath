@@ -9,7 +9,7 @@ import {
   type CetaneChainPortConfiguration,
   createCetaneChainPorts,
 } from "../cetane/chain-ports.js";
-import { OaathRpcError } from "../cetane/rpc.js";
+import { type CetaneChainPortOptions, OaathRpcError } from "../cetane/rpc.js";
 import { clientFail } from "./errors.js";
 
 /** One chain's public RPC and ERC-4337 endpoints, keyed by chain ID. */
@@ -20,6 +20,11 @@ export type OaathChains<Capability> =
   | readonly Readonly<Capability>[]
   | Readonly<Record<number, Readonly<OaathChainDescriptor>>>;
 
+export interface OaathDefaultChainPortOptions {
+  /** Request limits, deadlines, and hedging for the default descriptor-based chain ports. */
+  readonly rpcOptions?: Readonly<CetaneChainPortOptions>;
+}
+
 /**
  * Replaces plain `chains` descriptors with the default Cetane ports. Building
  * them makes no request; each configuration owns its own request budget.
@@ -28,9 +33,15 @@ export function withDefaultChainPorts(
   configuration: unknown,
   record: Readonly<Record<string, unknown>>,
 ): unknown {
-  if (!Object.hasOwn(record, "chains") || Array.isArray(record.chains)) return configuration;
+  if (!Object.hasOwn(record, "chains")) return configuration;
+  const { rpcOptions, ...realm } = record;
+  if (Array.isArray(realm.chains))
+    return Object.hasOwn(record, "rpcOptions") ? realm : configuration;
   try {
-    return { ...record, chains: createCetaneChainPorts(record.chains as never) };
+    return {
+      ...realm,
+      chains: createCetaneChainPorts(realm.chains as never, rpcOptions as CetaneChainPortOptions),
+    };
   } catch (error) {
     if (error instanceof OaathRpcError) {
       return clientFail("oaath_client_input_invalid", "chain descriptors are invalid", error.code);

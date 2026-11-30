@@ -347,7 +347,7 @@ export async function createLocalOwnerAnvilFixture(
     };
     const ports = () =>
       createCetaneChainPorts(
-        { [chainId]: { publicRpcUrls: [chain.url], bundlerUrl: "http://owner-bundler.test" } },
+        { [chainId]: { publicRpcUrls: [chain.url], bundlerUrls: ["http://owner-bundler.test"] } },
         { maxRequests: 1_000, fetch: rpcFetch },
       );
     // Loopback HTTP in front of the fixture bundler; no external host is reachable.
@@ -387,7 +387,7 @@ export async function createLocalOwnerAnvilFixture(
       async chainDescriptors() {
         if (closed) throw new Error("local_fixture_closed");
         const { url } = await hostedBundler();
-        return Object.freeze({ [chainId]: { publicRpcUrls: [chain.url], bundlerUrl: url } });
+        return Object.freeze({ [chainId]: { publicRpcUrls: [chain.url], bundlerUrls: [url] } });
       },
       rpcFetch,
       get signatureCount() {
