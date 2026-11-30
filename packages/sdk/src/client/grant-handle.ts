@@ -4516,26 +4516,35 @@ export function createGrantHandle(
         "oaath_client_state_conflict",
         "revocation scope contradicts its install approval",
       );
-    for (const binding of grant.revocation.targets) {
-      if (grant.revocation?.evidence.some((entry) => entry.permission.chainId === binding.chainId))
-        continue;
-      const chain = input.chains.get(binding.chainId);
-      // A removed configuration entry cannot remove an already recorded obligation.
-      let evidence = chain
-        ? revokedEvidence(
-            await observeKernelPermissionRevocation({
-              binding,
-              approval: input.installApproval,
-              observation: chain.observation,
-              now: input.now,
-            }),
-          )
-        : null;
+    const approval = input.installApproval;
+    const recorded = new Set(grant.revocation.evidence.map(({ permission }) => permission.chainId));
+    const observations = await Promise.all(
+      grant.revocation.targets
+        .filter(({ chainId }) => !recorded.has(chainId))
+        .map(async (binding) => {
+          const chain = input.chains.get(binding.chainId);
+          // Missing configuration leaves the recorded obligation pending.
+          const evidence = chain
+            ? revokedEvidence(
+                await observeKernelPermissionRevocation({
+                  binding,
+                  approval,
+                  observation: chain.observation,
+                  now: input.now,
+                }),
+              )
+            : null;
+          return { binding, chain, evidence };
+        }),
+    );
+    for (const observed of observations) {
+      const { binding, chain } = observed;
       if (
-        evidence === null &&
-        chain &&
-        input.installApproval.version === OAATH_KERNEL_V33_APPROVAL_VERSION
-      ) {
+        grant.revocation?.evidence.some(({ permission }) => permission.chainId === binding.chainId)
+      )
+        continue;
+      let evidence = observed.evidence;
+      if (evidence === null && chain && approval.version === OAATH_KERNEL_V33_APPROVAL_VERSION) {
         try {
           await revokeUnusedV33Approval(binding);
         } catch {
@@ -4549,7 +4558,7 @@ export function createGrantHandle(
         evidence = revokedEvidence(
           await observeKernelPermissionRevocation({
             binding,
-            approval: input.installApproval,
+            approval,
             observation: chain.observation,
             now: input.now,
           }),

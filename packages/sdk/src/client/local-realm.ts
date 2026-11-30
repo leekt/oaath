@@ -167,21 +167,18 @@ export function createLocalRealm(
   // The account's deployment is detected on every configured chain, never
   // assumed. Chains that disagree cannot share one account profile.
   async function detectedAccountProfile() {
-    let kernelVersion: string | undefined;
-    for (const chain of chains) {
-      const deployment = await detectKernelAccountDeployment({
-        chainId: chain.chainId,
-        address,
-        reads: chain.reads,
-      });
-      if (kernelVersion !== undefined && deployment.kernelVersion !== kernelVersion)
-        return clientFail(
-          "oaath_client_state_conflict",
-          "configured chains run different Kernel deployments",
-          "local_account_deployment_mismatch",
-        );
-      kernelVersion = deployment.kernelVersion;
-    }
+    const deployments = await Promise.all(
+      chains.map((chain) =>
+        detectKernelAccountDeployment({ chainId: chain.chainId, address, reads: chain.reads }),
+      ),
+    );
+    const kernelVersion = deployments[0]!.kernelVersion;
+    if (deployments.some((deployment) => deployment.kernelVersion !== kernelVersion))
+      return clientFail(
+        "oaath_client_state_conflict",
+        "configured chains run different Kernel deployments",
+        "local_account_deployment_mismatch",
+      );
     return parseKernelAccountProfile({
       version: OAATH_KERNEL_EXISTING_ACCOUNT_PROFILE_VERSION,
       kind: "kernel",
