@@ -149,10 +149,10 @@ try {
   try {
     const connection = await app.connect();
     await assert.rejects(connection.requestPermission({ chainScope: "all", expiresIn: 3600, perChainOperationLimit: 3,
-      permissions: [{ calls: [{ target: target.replace(/[a-f]/, letter => letter.toUpperCase()), selectors: ["0x12345678"], valueLimit: "1" }] }] }),
+      calls: [{ target: target.replace(/[a-f]/, letter => letter.toUpperCase()), selectors: ["0x12345678"], valueLimit: "1" }] }),
       { code: "oaath_client_input_invalid", message: /permission 0 call 0 target.*checksum/ });
     const grant = await connection.requestPermission({ chainScope: "all", expiresIn: 3600, perChainOperationLimit: 3,
-      permissions: [{ calls: [{ target, selectors: ["0x12345678"], valueLimit: "1" }] }] });
+      calls: [{ target, selectors: ["0x12345678"], valueLimit: "1" }] });
     const wrong = target.replace(/[a-f]/, letter => letter.toUpperCase());
     const signaturesBeforeInvalid = assertions;
     await assert.rejects(grant.sendCalls({ chain: 143, calls: [{ target: wrong, value: "1", data: "0x12345678" }] }), { code: "oaath_client_input_invalid", message: /call 0 target.*checksum/ });

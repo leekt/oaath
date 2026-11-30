@@ -302,10 +302,7 @@ async function startDapp(grants = false) {
           // Requesting and resuming a Grant reads no chain: this port is closed.
           chains: { 421614: { publicRpcUrls: ["http://127.0.0.1:9/"] } },
           permission: {
-            chainScope: "all",
-            permissions: [
-              { calls: [{ target: GRANT_TARGET, selectors: ["0xa9059cbb"], valueLimit: "0" }] },
-            ],
+            calls: [{ target: GRANT_TARGET, selectors: ["0xa9059cbb"], valueLimit: "0" }],
             expiresIn: 3600,
             perChainOperationLimit: 5,
           },

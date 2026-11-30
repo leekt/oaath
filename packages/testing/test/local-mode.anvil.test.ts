@@ -10,8 +10,7 @@ import { softwarePasskey } from "./support-passkey.js";
 const target = `0x${"44".repeat(20)}` as const;
 const calls = [{ target, data: "0x12345678", value: "1" }] as const;
 const permission = {
-  chainScope: "all",
-  permissions: [{ calls: [{ target, selectors: ["0x12345678"], valueLimit: "1" }] }],
+  calls: [{ target, selectors: ["0x12345678"], valueLimit: "1" }],
   expiresIn: 3600,
   perChainOperationLimit: 3,
 };
@@ -366,7 +365,7 @@ describe.skipIf(process.env.OAATH_REQUIRE_ANVIL !== "1")("issuer-free local mode
       expect((await owned.wait({ attempts: 3 })).status).toBe("finalized");
       const grant = await (await client.connect()).requestPermission({
         ...permission,
-        permissions: [{ calls: scope }],
+        calls: scope,
         perChainOperationLimit: 2,
       });
       const deploymentSizedCalls = [

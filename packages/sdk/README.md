@@ -278,8 +278,7 @@ const oaath = createOAAth({
 });
 const connection = await oaath.connect();
 const grant = await connection.resume() ?? await connection.requestPermission({
-  chainScope: "all",
-  permissions: [{ calls: [{ target, selectors: [selector], valueLimit: "0" }] }],
+  calls: [{ target, selectors: ["transfer(address,uint256)"] }],
   expiresIn: 3600,
   perChainOperationLimit: 10,
 });
@@ -287,6 +286,11 @@ const operation = await grant.sendCalls({ chain: 143, calls: [{ target, data, va
 await operation.wait();
 await oaath.close();
 ```
+
+Each call accepts four-byte hex selectors or canonical ABI signatures. `chainScope`
+defaults to `"all"`, `valueLimit` defaults to `"0"` and accepts a decimal string or
+bigint, and `perChainOperationLimit` defaults to `null` for unlimited operations.
+`calls: []` requests sudo authority for up to 600 seconds with no operation limit.
 
 `perChainOperationLimit: 10` is a lifetime cap on each chain. Pass
 `{ count: 10, intervalSeconds: 86_400 }` for at most ten operations per chain per

@@ -73,10 +73,10 @@ const grants = await createLocalAnvilFixture();
 try {
   const connection = await (await grants.openClient()).connect();
   const grant = await connection.requestPermission({
-    chainScope: "all", expiresIn: 1800, perChainOperationLimit: 1,
-    permissions: [{ calls: [
+    expiresIn: 1800, perChainOperationLimit: 1,
+    calls: [
       { target: "0x4444444444444444444444444444444444444444", selectors: ["0x12345678"], valueLimit: "1" },
-    ] }],
+    ],
   });
   const review = await grant.reviewCalls({ chain: grants.chainIds[0], calls });
   assert.equal(review.signer, "session");

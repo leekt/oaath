@@ -94,9 +94,9 @@ describe("OAuth-approved Grants", () => {
     const [high, low] = [`0x${"bb".repeat(20)}`, `0x${"aa".repeat(20)}`];
     const grant = await connection.requestPermission(
       permissionInput({
-        permissions: [
-          { calls: [{ target: high, selectors: ["0x22222222", "0x11111111"], valueLimit: "0" }] },
-          { calls: [{ target: low, selectors: ["0x33333333"], valueLimit: "0" }] },
+        calls: [
+          { target: high, selectors: ["0x22222222", "0x11111111"] },
+          { target: low, selectors: ["0x33333333"] },
         ],
       }),
     );
@@ -115,9 +115,9 @@ describe("OAuth-approved Grants", () => {
     await expect(
       connection.requestPermission(
         permissionInput({
-          permissions: [
-            { calls: [{ target: low, selectors: ["0x33333333"], valueLimit: "0" }] },
-            { calls: [{ target: low, selectors: ["0x33333333"], valueLimit: "0" }] },
+          calls: [
+            { target: low, selectors: ["transfer(address,uint256)"] },
+            { target: low, selectors: ["0xa9059cbb"] },
           ],
         }),
       ),

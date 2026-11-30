@@ -52,20 +52,20 @@ describe("sudo grants", () => {
   });
 
   it("are requested with an empty call list and a lifetime of at most 600 seconds", () => {
-    const input = (expiresIn: number) => ({
-      chainScope: "all",
-      permissions: [{ calls: [] }],
-      expiresIn,
-      perChainOperationLimit: null,
-    });
-    expect(capturePermissionInput(input(600), 1_000).policy).toMatchObject(SUDO);
-    expect(() => capturePermissionInput(input(601), 1_000)).toThrow();
+    const input = { calls: [], expiresIn: 600 };
+    expect(capturePermissionInput(input, 1_000).policy).toEqual(SUDO);
+    expect(
+      capturePermissionInput({ ...input, perChainOperationLimit: null }, 1_000).policy,
+    ).toEqual(SUDO);
+    for (const override of [{ expiresIn: 601 }, { perChainOperationLimit: 1 }]) {
+      expect(() => capturePermissionInput({ ...input, ...override }, 1_000)).toThrow(
+        expect.objectContaining({ code: "oaath_client_input_invalid" }),
+      );
+    }
     // A call with no selectors is refused, never expanded into a sudo request.
     const noSelectors = {
-      ...input(600),
-      permissions: [
-        { calls: [{ target: `0x${"aa".repeat(20)}`, selectors: [], valueLimit: "0" }] },
-      ],
+      ...input,
+      calls: [{ target: `0x${"aa".repeat(20)}`, selectors: [] }],
     };
     expect(() => capturePermissionInput(noSelectors, 1_000)).toThrow(/selectors are empty/u);
   });
