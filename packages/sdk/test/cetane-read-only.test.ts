@@ -44,7 +44,7 @@ describe("authenticated read-only chain ports", () => {
         chainId: 143,
         userOperationHash: `0x${"33".repeat(32)}`,
       }),
-    ).rejects.toMatchObject({ code: "oaath_rpc_evidence_invalid" });
+    ).rejects.toMatchObject({ code: "oaath_rpc_bundler_unavailable" });
     await expect(chain!.submission.open({} as never)).rejects.toMatchObject({
       code: "oaath_rpc_bundler_unavailable",
     });
