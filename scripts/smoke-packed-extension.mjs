@@ -241,7 +241,12 @@ try {
   chain = await createLocalOwnerAnvilFixture({ chainId: CHAIN_ID, kernelVersion: "0.4.0" });
   const descriptor = (await chain.chainDescriptors())[CHAIN_ID];
   const rpcUrl = descriptor.publicRpcUrls[0];
-  const bundlerUrl = descriptor.bundlerUrl;
+  // The fixture's endpoint pool is ordered preference. The extension stores one bundler URL.
+  const bundlerUrl = descriptor.bundlerUrls?.[0];
+  expect(
+    typeof rpcUrl === "string" && typeof bundlerUrl === "string",
+    "the local chain descriptor has no RPC or bundler",
+  );
   const credential = {
     version: "oaath.owner-credential-profile/v1",
     kind: "ecdsa",
