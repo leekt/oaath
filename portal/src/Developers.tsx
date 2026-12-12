@@ -314,6 +314,7 @@ function ClientEditor({
             </p>
             <div className="ds-radio-group" role="radiogroup" aria-label="Revocation delivery">
               <Radio
+                id="delivery-relay"
                 name="delivery"
                 value="relay"
                 checked={delivery === "relay"}
@@ -323,6 +324,7 @@ function ClientEditor({
                 hint="OAAth submits it for the account owner."
               />
               <Radio
+                id="delivery-dapp"
                 name="delivery"
                 value="dapp"
                 checked={delivery === "dapp"}
