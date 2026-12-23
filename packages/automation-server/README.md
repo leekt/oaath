@@ -84,6 +84,9 @@ application's backend submit exact calls under one Grant that covers every
 chain the definition lists, without a person signing each operation. Create the
 plan with `{ "automation": "<id>", "validFor": <seconds>, "idempotencyKey": "…" }`;
 it becomes `active` as soon as the root approves it (there is no setup).
+`validFor` counts from the start of authorization (`authorize`), so time a plan
+spends as a draft costs none of it; the plan's `permission.validUntil` is the end.
+Starting authorization again before approval opens a new window.
 
 ```text
 plan  draft -> awaiting_consent -> authorized -> active <-> paused

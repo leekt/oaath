@@ -49,8 +49,8 @@ defineAutomation({
 refills `count` once per `intervalSeconds` window (Kernel's rate-limit policy;
 86400 for a daily limit), or caps the lifetime count when `intervalSeconds` is
 null. A plan takes only `validFor` (seconds, at most `maxValidFor`); its policy
-allows exactly the declared calls on every listed chain, valid from
-authorization until `startAt + validFor - 1`.
+allows exactly the declared calls on every listed chain for `validFor` seconds
+from the start of authorization, not from the plan's creation.
 
 ## Plans and their Grant
 

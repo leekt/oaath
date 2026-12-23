@@ -110,7 +110,7 @@ export interface CreatePlan {
   readonly params?: Readonly<Record<string, AutomationParamValue>>;
   readonly occurrences?: number;
   readonly startAt?: number;
-  /** On-demand automations only: seconds of validity, at most the definition's `maxValidFor`. */
+  /** On-demand automations only: seconds of validity from the start of authorization, at most the definition's `maxValidFor`. */
   readonly validFor?: number;
   /** Reuse only for identical input; changed input under the same key conflicts. */
   readonly idempotencyKey: string;

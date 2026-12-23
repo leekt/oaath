@@ -5,14 +5,8 @@
  * @author taek <leekt216@gmail.com>
  */
 import { createHash, randomBytes } from "node:crypto";
-import {
-  AutomationError,
-  canonicalJson,
-  createPlanTerms,
-  hashPlanTerms,
-  planEnd,
-} from "@oaath/automation";
-import { type PlanRow, readPlan, type ServiceContext, ServiceError } from "./context.js";
+import { AutomationError, canonicalJson, createPlanTerms, hashPlanTerms } from "@oaath/automation";
+import { grantEnd, type PlanRow, readPlan, type ServiceContext, ServiceError } from "./context.js";
 import type { RunRow } from "./executor.js";
 import type { Principal } from "./sessions.js";
 import { keyScope } from "./sessions.js";
@@ -153,7 +147,7 @@ export async function createPlan(
       hashPlanTerms(terms),
       creationKey,
       digest,
-      terms.kind === "on-demand" ? terms.startAt : terms.schedule.startAt,
+      terms.kind === "on-demand" ? context.now() : terms.schedule.startAt,
       context.now(),
     ],
   );
@@ -256,10 +250,12 @@ export async function pausePlan(context: ServiceContext, plan: PlanRow): Promise
 
 export async function resumePlan(context: ServiceContext, plan: PlanRow): Promise<void> {
   if (plan.status === "active") return;
+  const now = context.now();
+  if (now >= grantEnd(plan)) throw new ServiceError("plan_not_paused");
   const result = await context.pool.query(
     `UPDATE automation_plans SET status='active', revision=revision+1, next_at=LEAST(next_at,$2)
-     WHERE id=$1 AND status='paused' AND $3::bigint>$2`,
-    [plan.id, context.now(), planEnd(plan.terms)],
+     WHERE id=$1 AND status='paused'`,
+    [plan.id, now],
   );
   if (result.rowCount !== 1) throw new ServiceError("plan_not_paused");
 }

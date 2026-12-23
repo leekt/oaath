@@ -3,7 +3,13 @@ import type { AddressInfo } from "node:net";
 import { derivePlanPolicy } from "@oaath/automation";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AutomationService, startAutomationService } from "../src/service.js";
-import { ACCOUNT, APP_TOKEN, definition, testConfig } from "./support/fixture.js";
+import {
+  ACCOUNT,
+  APP_TOKEN,
+  definition,
+  onDemandDefinition,
+  testConfig,
+} from "./support/fixture.js";
 import { postgresAvailable, startCluster, type TestCluster } from "./support/postgres.js";
 
 /** A stand-in issuer: records pushed requests and answers the token endpoint from a script. */
@@ -44,6 +50,7 @@ describe.skipIf(!postgresAvailable)("HTTP API", () => {
   let cluster: TestCluster;
   let issuer: Awaited<ReturnType<typeof fakeIssuer>>;
   let service: AutomationService;
+  let clockOffsetMs = 0;
   const call = async (
     method: string,
     path: string,
@@ -86,6 +93,7 @@ describe.skipIf(!postgresAvailable)("HTTP API", () => {
       testConfig(await cluster.database(), { issuer: issuer.url }),
       {
         executors: 0,
+        clock: () => Date.now() + clockOffsetMs,
         gateway: async () => {
           throw new Error("no_execution_in_http_tests");
         },
@@ -211,6 +219,7 @@ describe.skipIf(!postgresAvailable)("HTTP API", () => {
     expect((await call("GET", `/v1/plans/${plan.id}`, alice)).json).toMatchObject({
       status: "draft",
       diagnostic: "consent_declined",
+      permission: null,
     });
   });
 
@@ -268,5 +277,33 @@ describe.skipIf(!postgresAvailable)("HTTP API", () => {
     expect((await read("?limit=5")).next).toBeNull();
     expect((await read("?after=request%3Anone")).error.code).toBe("page_invalid");
     expect((await read("?limit=x")).error.code).toBe("page_invalid");
+  });
+
+  // Last: it moves this service's clock past the other plans' schedules.
+  it("counts an on-demand plan's validity from authorization, not creation", async () => {
+    const day = 86400;
+    const plan = (
+      await call("POST", "/v1/plans", await session("alice"), {
+        automation: onDemandDefinition.id,
+        validFor: 7 * day,
+        idempotencyKey: "k-on-demand",
+      })
+    ).json;
+    expect(plan.terms).toMatchObject({ kind: "on-demand", validFor: 7 * day });
+    // Authorized ten days later, the seven days are still whole.
+    clockOffsetMs = 10 * day * 1000;
+    const before = Math.floor((Date.now() + clockOffsetMs) / 1000);
+    const authorized = await call(
+      "POST",
+      `/v1/plans/${plan.id}/authorize`,
+      await session("alice"),
+      {},
+    );
+    expect(authorized.json.plan.status).toBe("awaiting_consent");
+    const [detail] = JSON.parse(issuer.pushed.at(-1)?.get("authorization_details") as string);
+    expect(detail.policy.validAfter).toBeGreaterThanOrEqual(before);
+    expect(detail.policy.validUntil).toBe(detail.policy.validAfter + 7 * day - 1);
+    expect(detail.expires_at).toBe(detail.policy.validUntil + 1);
+    expect(authorized.json.plan.permission).toEqual(detail.policy);
   });
 });
