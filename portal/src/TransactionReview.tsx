@@ -22,8 +22,50 @@ class TransactionError extends Error {
   }
 }
 
-function failure(error: unknown): string {
-  switch ((error as { code?: string | number })?.code) {
+const MAX_WALLET_ERROR_DEPTH = 4;
+const NESTED_ERROR_KEYS = ["cause", "data", "originalError", "error"] as const;
+
+/**
+ * Extracts a structured EIP-1193 wallet code (`4001` or `4902`) from an error
+ * or nested wallet wrappers, bounded in depth and guarded against cycles.
+ * Never inspects `Error.message` or prose.
+ */
+function walletErrorCode(error: unknown): 4001 | 4902 | undefined {
+  const seen = new WeakSet<object>();
+  const queue: { value: unknown; depth: number }[] = [{ value: error, depth: 0 }];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current) continue;
+    const { value, depth } = current;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
+    if (seen.has(value)) continue;
+    seen.add(value);
+    let code: unknown;
+    try {
+      code = (value as { code?: unknown }).code;
+    } catch {
+      continue;
+    }
+    if (code === 4001 || code === "4001") return 4001;
+    if (code === 4902 || code === "4902") return 4902;
+    if (depth >= MAX_WALLET_ERROR_DEPTH) continue;
+    for (const key of NESTED_ERROR_KEYS) {
+      let nested: unknown;
+      try {
+        nested = (value as Record<string, unknown>)[key];
+      } catch {
+        continue;
+      }
+      if (typeof nested === "object" && nested !== null) {
+        queue.push({ value: nested, depth: depth + 1 });
+      }
+    }
+  }
+  return undefined;
+}
+
+export function failure(error: unknown): string {
+  switch (error instanceof TransactionError ? error.code : walletErrorCode(error)) {
     case "request-invalid":
       return "This transaction request is malformed, so OAAth will not send it.";
     case "wrong-wallet":
@@ -89,7 +131,7 @@ export async function sendOnChain(
     await switchChain();
   } catch (error) {
     const chain = request.chain;
-    if ((error as { code?: unknown })?.code !== 4902 || chain === undefined) throw error;
+    if (walletErrorCode(error) !== 4902 || chain === undefined) throw error;
     await provider.request({
       method: "wallet_addEthereumChain",
       params: [
