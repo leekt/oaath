@@ -39,7 +39,12 @@ fn sdk_signed_owner_operations_replay_through_request_and_binding() {
             continue;
         }
         let signed = parsed.unwrap_or_else(|error| panic!("{name}: {error}"));
-        assert_eq!(signed.to_json(), case["signed"], "{name}: canonical JSON");
+        // `Value` equality ignores key order; the canonical text does not.
+        assert_eq!(
+            signed.to_json().to_string(),
+            case["signed"].to_string(),
+            "{name}: canonical JSON"
+        );
         assert_eq!(
             format!("{:?}", signed.request.digest()),
             case["signed"]["request"]["userOperationHash"]

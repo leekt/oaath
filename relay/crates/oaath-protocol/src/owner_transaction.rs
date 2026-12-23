@@ -267,9 +267,25 @@ mod tests {
                 .to_json(),
             with_chain
         );
-        // Canonical key order: the stored PAR text must match the TS owner's JSON.
+        // Canonical key order whatever the input's: the stored PAR text must match
+        // the TS owner's JSON. `Value` equality ignores order, so compare the text.
+        let reordered = json!({
+            "chain": {
+                "blockExplorerUrls": ["https://explorer.example.org/"],
+                "rpcUrls": ["https://rpc.example.org/v1"],
+                "nativeCurrency": { "decimals": 18, "symbol": "ETH", "name": "Ether" },
+                "name": "Example Chain",
+            },
+            "data": with_chain["data"],
+            "value": with_chain["value"],
+            "to": with_chain["to"],
+            "from": with_chain["from"],
+            "chainId": with_chain["chainId"],
+            "version": with_chain["version"],
+        });
+        assert_ne!(reordered.to_string(), with_chain.to_string());
         assert_eq!(
-            parse_owner_transaction_request(&with_chain)
+            parse_owner_transaction_request(&reordered)
                 .unwrap()
                 .to_json()
                 .to_string(),
