@@ -201,6 +201,11 @@ describe("requestPermissionApproval", () => {
       { 1: "https://eth.example" },
       { 421614: "http://arb-sepolia.example/rpc" },
       { 421614: "https://key:secret@arb-sepolia.example/rpc" },
+      { 421614: "https://127.0.0.1/rpc" },
+      { 421614: "https://2130706433/rpc" },
+      { 421614: "https://[::1]/rpc" },
+      { 421614: "https://LOCALHOST:8545" },
+      { 421614: "https://rpc.localhost./" },
       {},
     ])
       await expect(ask(login, { rpcUrls })).rejects.toMatchObject({
