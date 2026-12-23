@@ -16,7 +16,7 @@ const challenge: string = deriveCodeChallenge("a".repeat(43));
 void [digest, challenge, entryPointAbi];`,
     "consumer.mjs": `import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { hashCanonicalEip712TypedData, deriveCodeChallenge, parseGrantPolicy, encodeGrantPolicy, hashGrantPolicy } from "@oaath/protocol";
+import { hashCanonicalEip712TypedData, deriveCodeChallenge, parseGrantPolicy, encodeGrantPolicy, hashGrantPolicy, hashGrantPolicyCalls } from "@oaath/protocol";
 assert.throws(() => import.meta.resolve("viem"), { code: "ERR_MODULE_NOT_FOUND" });
 const fixture = JSON.parse(readFileSync(new URL("./vectors.json", import.meta.url), "utf8"));
 for (const vector of fixture.vectors) {
@@ -36,6 +36,9 @@ const policy = (target) => ({
   version: "oaath.grant-policy/v1", calls: [{ target, selector: "0x12345678", valueLimit: "1", argumentEquals: [] }],
   validAfter: 0, validUntil: null, perChainOperationLimit: { count: 1, intervalSeconds: null },
 });
+const sudo = parseGrantPolicy({ ...policy(checked), calls: [], validUntil: 599, perChainOperationLimit: null });
+assert.equal(hashGrantPolicyCalls(sudo.calls), hashGrantPolicyCalls([]));
+assert.notEqual(hashGrantPolicyCalls(sudo.calls), hashGrantPolicyCalls(policy(checked).calls));
 for (const address of [checked, "0x" + checked.slice(2).toUpperCase()]) {
   assert.deepEqual(parseGrantPolicy(policy(address)), parseGrantPolicy(policy(checked.toLowerCase())));
   assert.equal(encodeGrantPolicy(policy(address)), encodeGrantPolicy(policy(checked.toLowerCase())));

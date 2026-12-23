@@ -488,14 +488,14 @@ export function hashGrantPolicy(value: unknown): `0x${string}` {
  * verifying side recomputes it from the calls the Grant's policy permits, so
  * equality states "the reviewed calls are exactly the permitted calls" without
  * shipping the policy itself. Input calls must already be in canonical policy
- * order (unique, sorted target-selector keys).
+ * order (unique, sorted target-selector keys). An empty list means sudo
+ * (all calls permitted). Validate the full policy separately for its limits.
  */
 export function hashGrantPolicyCalls(value: unknown): `0x${string}` {
   return captureFailure("grant_policy_invalid", () => {
     const code = "grant_policy_invalid" as const;
     const context: CaptureContext = new WeakSet();
     const callInputs = captureDenseArray(value, "grant policy calls", context, failFor(code));
-    if (callInputs.length === 0) return invalid(code, "grant policy calls must not be empty");
     const calls = callInputs.map((entry, index) => parseCall(entry, code, context, index));
     for (let index = 1; index < calls.length; index += 1) {
       const previous = calls[index - 1];

@@ -271,7 +271,6 @@ pub fn hash_grant_policy(value: &Value) -> ProtocolResult<String> {
 /// policy's time window and rate limit.
 pub fn hash_grant_policy_calls(value: &Value) -> ProtocolResult<String> {
     let calls = capture_calls(value, ErrorCode::GrantPolicyInvalid)?;
-    ensure(!calls.is_empty(), ErrorCode::GrantPolicyInvalid)?;
     Ok(hash_captured_calls(&calls))
 }
 
