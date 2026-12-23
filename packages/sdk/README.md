@@ -614,7 +614,9 @@ lane, so another send fails with `oaath_client_state_conflict`.
 `grant.reviewCalls({ chain, calls })` returns immutable current execution facts:
 the public grant/account identities, captured calls, session signer, selected
 submission route, policy validity window, operation limit, and actual onchain
-enforcement. It checks the same scope, runtime, and account evidence as sending,
+enforcement. A sudo session reports `calls: "none"` and only enforces expiry.
+Any session without an operation limit reports `operationCount: "none"`.
+Review checks the same scope, runtime, and account evidence as sending,
 without quoting a nonce, signing, submitting, or writing Grant/Operation state.
 Failures use `OaathClientError` codes. An unreadable bundler is reported in
 `reasons` and stays on the bundler route; it never authorizes fallback. Review
