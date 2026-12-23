@@ -1,5 +1,14 @@
 # @oaath/cli
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [ed9ab21]
+- Updated dependencies
+- Updated dependencies [2b7e8b5]
+  - @oaath/sdk@0.4.1
+
 ## 0.4.0
 
 ### Patch Changes

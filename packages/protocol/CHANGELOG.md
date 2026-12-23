@@ -1,5 +1,11 @@
 # @oaath/protocol
 
+## 0.4.1
+
+### Patch Changes
+
+- 9e69a6e: Allow `hashGrantPolicyCalls([])` to identify sudo permissions while retaining canonical ordering and duplicate checks for scoped calls.
+
 ## 0.4.0
 
 ## 0.3.14

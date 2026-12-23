@@ -1,5 +1,22 @@
 # @oaath/automation-server
 
+## 0.4.1
+
+### Patch Changes
+
+- 4b804f3: An on-demand plan's `validFor` counts from the start of its authorization, not its creation, so time spent as a draft costs none of it. Its terms carry `validFor` in place of `startAt` and `endAt`; read the end from the plan's `permission.validUntil`. `planEnd` takes scheduled terms only. A draft on-demand plan no longer expires, and a declined authorization clears the plan's `permission`.
+- fafe13b: A plan's runs page by run id. `runs(id, { after, limit })` takes the previous page's `next` as `after` and returns `{ runs, next }`, oldest `scheduledAt` first, for every kind of run. Before, `after` was a slot number: runs without a slot (setup, cancel, on-demand requests) came back on every page, and an on-demand plan with more than 100 runs could not be read whole. A cursor that names no run of the plan is refused as `page_invalid` (422).
+- 74d9294: An authorized plan that expires reports `setup_not_included` only when its definition declares a setup. On-demand plans, and scheduled plans without one, expire with no setup diagnostic.
+- Updated dependencies [ed9ab21]
+- Updated dependencies [4b804f3]
+- Updated dependencies
+- Updated dependencies [fafe13b]
+- Updated dependencies [2b7e8b5]
+- Updated dependencies [9e69a6e]
+  - @oaath/sdk@0.4.1
+  - @oaath/automation@0.4.1
+  - @oaath/protocol@0.4.1
+
 ## 0.4.0
 
 ### Patch Changes

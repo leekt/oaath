@@ -1,5 +1,17 @@
 # @oaath/testing
 
+## 0.4.1
+
+### Patch Changes
+
+- b47ca05: Default the local owner Anvil fixture to chain 31337 and expose `signOwnerDigest` for local ECDSA owners.
+- Updated dependencies [ed9ab21]
+- Updated dependencies
+- Updated dependencies [2b7e8b5]
+- Updated dependencies [9e69a6e]
+  - @oaath/sdk@0.4.1
+  - @oaath/protocol@0.4.1
+
 ## 0.4.0
 
 ### Patch Changes
