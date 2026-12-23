@@ -1293,10 +1293,7 @@ async function createHarness() {
         value: parseEther("1"),
       }),
     });
-    // EntryPoint refuses an operation whose block timestamp is not after
-    // validAfter (AA22), and a fast local chain can mine the next block in the
-    // same second, so the window opens one second before the latest block.
-    const validAfter = Number((await client.getBlock({ blockTag: "latest" })).timestamp) - 1;
+    const validAfter = Number((await client.getBlock({ blockTag: "latest" })).timestamp) + 60;
     const sudoRuntime = createKernelRuntime({
       deployment,
       operator: sessionOperator({
@@ -1341,20 +1338,30 @@ async function createHarness() {
     });
     // A target and calldata no policy ever named.
     const anyTarget = lower(privateKeyToAccount(generatePrivateKey()).address);
-    expect(
-      await send(
-        sudoRuntime,
-        sudoRuntime.prepareOperation({
-          kind: "execution",
-          grantId: "kernel-composition-sudo-any-call",
-          account: deployed,
-          nonceKey: "0",
-          sequence: "0",
-          calls: [{ target: anyTarget, value: "7", data: "0xdeadbeef" }],
-          gas,
-        }),
-      ),
-    ).toBe("success");
+    const operation = sudoRuntime.prepareOperation({
+      kind: "execution",
+      grantId: "kernel-composition-sudo-any-call",
+      account: deployed,
+      nonceKey: "0",
+      sequence: "0",
+      calls: [{ target: anyTarget, value: "7", data: "0xdeadbeef" }],
+      gas,
+    });
+    const signature = await sudoRuntime.signOperation(operation);
+    const nextBlockAt = (timestamp: number) =>
+      client.request({
+        method: "evm_setNextBlockTimestamp" as "eth_chainId",
+        params: [timestamp] as never,
+      });
+    await nextBlockAt(validAfter);
+    await client.request({ method: "evm_mine" as "eth_chainId", params: [] as never });
+    expect((await client.getBlock({ blockTag: "latest" })).timestamp).toBe(BigInt(validAfter));
+    expect(await harness.rejectionOf(operation, signature)).toMatchObject({
+      errorName: "FailedOp",
+      args: [0n, "AA22 expired or not due"],
+    });
+    await nextBlockAt(validAfter + 1);
+    expect(await harness.sendSigned(operation, signature)).toBe("success");
     expect(await client.getBalance({ address: anyTarget })).toBe(7n);
   }, 90_000);
 

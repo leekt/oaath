@@ -15,6 +15,46 @@ import {
 } from "./support/browser.js";
 
 describe("public Grant execution review", () => {
+  it.each(["estimate", "send"])("waits past the v4 start block before %s", async (action) => {
+    let reads = 0;
+    const chain = createChainFixture({
+      blockTimestamp: () => {
+        expect(chain.quotes).toBe(0);
+        expect(chain.sends).toHaveLength(0);
+        expect(chain.signatures).toHaveLength(0);
+        return reads++ === 0 ? 1_800_000_000n : 1_800_000_001n;
+      },
+    });
+    const realm = createRealm({ chain });
+    const grant = await (await realm.oaath.connect()).requestPermission(permissionInput());
+    await grant.reviewCalls(sendCallsInput());
+    expect(reads).toBe(0);
+    if (action === "estimate") {
+      await grant.reviewCalls({ ...(sendCallsInput() as object), estimate: true });
+    } else {
+      await grant.sendCalls(sendCallsInput());
+    }
+    expect(reads).toBe(2);
+    expect(chain.quotes).toBe(1);
+    expect(chain.sends).toHaveLength(action === "send" ? 1 : 0);
+    await realm.oaath.close();
+  });
+
+  it.each([-1n, 1_800_001_800n])(
+    "rejects an unusable v4 block time %s before quoting",
+    async (time) => {
+      const chain = createChainFixture({ blockTimestamp: () => time });
+      const realm = createRealm({ chain });
+      const grant = await (await realm.oaath.connect()).requestPermission(permissionInput());
+      await expect(grant.sendCalls(sendCallsInput())).rejects.toMatchObject({
+        code: "oaath_client_preparation_failed",
+      });
+      expect(chain.quotes).toBe(0);
+      expect(chain.sends).toHaveLength(0);
+      await realm.oaath.close();
+    },
+  );
+
   it("reviews exact calls and enforcement without publishing, quoting, signing, or submitting", async () => {
     const base = createMemoryStores();
     let writes = 0;

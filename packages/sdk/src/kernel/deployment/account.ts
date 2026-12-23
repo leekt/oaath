@@ -208,6 +208,8 @@ export function kernelOperationSigningHash(value: KernelOperationSigningHashInpu
 }
 
 export type KernelReadRequest =
+  /** Unix seconds as a bigint from the latest mined block. */
+  | Readonly<{ type: "latest_block_timestamp"; chainId: number }>
   | KernelV4AccountReadRequest
   | KernelV33ReadRequest
   | Readonly<{
@@ -233,6 +235,7 @@ export interface KernelReadClient extends KernelV4ReadClient {
       | { blockTag: "latest" | "finalized"; blockNumber?: never }
       | { blockNumber: bigint; blockTag?: never },
   ) => Promise<{
+    timestamp?: bigint;
     number: bigint | null;
     hash: `0x${string}` | null;
   }>;
@@ -300,6 +303,8 @@ export function createKernelReads(client: KernelReadClient): Readonly<KernelRead
   return Object.freeze({
     read(request: KernelReadRequest): Promise<unknown> {
       switch (request.type) {
+        case "latest_block_timestamp":
+          return client.getBlock({ blockTag: "latest" }).then((block) => block.timestamp);
         case "kernel_v4_permission_state":
           return readV4PermissionState(client, request);
         case "kernel_account_version":

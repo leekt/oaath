@@ -1469,6 +1469,57 @@ export function createGrantHandle(
     return Object.freeze({ grantSnapshot, chain, runtime, descriptor, decision });
   }
 
+  // EntryPoint 0.9 checks (validAfter, validUntil]. Wait before reserving a lane
+  // or obtaining a quote. A failed read or stalled head leaves nothing to resume.
+  async function awaitSessionBlock(
+    chain: Readonly<OaathChainCapability>,
+    range: Readonly<KernelValidityTimeRange> | null = null,
+  ): Promise<void> {
+    const window = range ?? input.approvedPolicy;
+    if (input.binding.account.kernelVersion !== "0.4.0" || window.validUntil === null) return;
+    const after = BigInt(window.validAfter);
+    const until = BigInt(window.validUntil);
+    const request = Object.freeze({
+      type: "latest_block_timestamp" as const,
+      chainId: chain.chainId,
+    });
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("block time unavailable"));
+      }, SUBMISSION_TIMEOUT_MS);
+    });
+    const maxPolls = 16;
+    try {
+      for (let attempt = 0; attempt < maxPolls; attempt++) {
+        requireExecutionPublication();
+        let timestamp: unknown;
+        try {
+          timestamp = await Promise.race([chain.reads.read(request, controller.signal), deadline]);
+        } catch {
+          timestamp = null;
+        }
+        if (typeof timestamp !== "bigint" || timestamp < 0n || timestamp > until)
+          return clientFail(
+            "oaath_client_preparation_failed",
+            "no usable session block",
+            "session_block_invalid",
+          );
+        if (timestamp > after) return;
+        if (attempt + 1 < maxPolls) await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      return clientFail(
+        "oaath_client_preparation_failed",
+        "session start block not reached",
+        "session_block_pending",
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function resolveExecutionShape(
     chainId: number,
     calls: readonly Readonly<KernelCall>[],
@@ -1482,6 +1533,7 @@ export function createGrantHandle(
       validityAdmission,
       executionRouteAdmission,
     );
+    await awaitSessionBlock(chain, validityAdmission?.range);
     requireExecutionPublication();
     let publicationSnapshot = await requireActive();
     requireExecutionPublication();
@@ -3402,6 +3454,7 @@ export function createGrantHandle(
         });
       }
       const resolved = await resolveExecutionRead(chainId, calls);
+      if (request.estimate === true) await awaitSessionBlock(resolved.chain);
       requireExecutionPublication();
       const current = await requireActive();
       if (current.storeRevision !== resolved.grantSnapshot.storeRevision) {
