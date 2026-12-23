@@ -40,10 +40,9 @@ pub struct GrantDetail {
     /// Exclusive grant expiry, Unix seconds.
     pub expires_at: u64,
     pub device_id: String,
-    /// The app's own read-only JSON-RPC URL for some of `chains`: the portal
-    /// reads that chain through it (`/rpc/tx/{id}/{chainId}`) to prepare the
-    /// root's approval. Visible to the user; it never carries a credential
-    /// the app would not show.
+    /// The app's own read-only JSON-RPC URL for some of `chains`. Approval
+    /// reads no chain and no server fetches it. Visible to the user; it never
+    /// carries a credential the app would not show.
     pub rpc_urls: BTreeMap<u64, String>,
     /// A Kernel 0.3.3 account's effective enable nonce (decimal uint32 > 0) as
     /// the app read it, so the portal prepares the approval without reading
@@ -76,13 +75,20 @@ impl GrantDetail {
     }
 }
 
-/// An app RPC URL: absolute https with a host, no credentials or fragment.
+/// An app RPC URL: absolute https with a DNS name (never an IP literal or
+/// localhost), no credentials or fragment.
 fn rpc_url(value: &Value) -> Option<String> {
     let text = value.as_str()?;
     let url = url::Url::parse(text).ok()?;
+    // The parser lowercases names and normalises every IPv4 spelling.
+    let Some(url::Host::Domain(host)) = url.host() else {
+        return None;
+    };
+    let host = host.strip_suffix('.').unwrap_or(host);
     (text.len() <= MAX_RPC_URL
         && url.scheme() == "https"
-        && url.host_str().is_some()
+        && host != "localhost"
+        && !host.ends_with(".localhost")
         && url.username().is_empty()
         && url.password().is_none()
         && url.fragment().is_none())

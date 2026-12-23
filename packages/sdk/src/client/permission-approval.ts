@@ -52,12 +52,15 @@ import {
   openAuthorizationPopup,
 } from "./oauth-login.js";
 
+/** After URL normalisation: an IPv6 or IPv4 literal, or a localhost name. */
+const LOCAL_OR_IP_HOST = /^\[|^\d+(?:\.\d+){3}$|^(?:.+\.)?localhost\.?$/u;
+
 /**
  * The app's own read-only JSON-RPC URL per chain, sent with a grant request
  * as `rpc_urls`. The portal's approval reads no chain, so nothing requires
  * it: approval never depends on an RPC answering. Every key must be one of the request's
- * chains and every URL https. The portal user can see them, so they must not
- * embed a secret.
+ * chains and every URL https with a DNS name: never an IP literal or localhost.
+ * The portal user can see them, so they must not embed a secret.
  */
 export function grantRpcUrls(
   value: unknown,
@@ -65,7 +68,10 @@ export function grantRpcUrls(
 ): Readonly<Record<string, string>> | undefined {
   if (value === undefined) return undefined;
   const fail = (): never =>
-    clientFail("oaath_client_input_invalid", "rpcUrls must map requested chain IDs to https URLs");
+    clientFail(
+      "oaath_client_input_invalid",
+      "rpcUrls must map requested chain IDs to public https URLs",
+    );
   if (value === null || typeof value !== "object" || Array.isArray(value)) return fail();
   const entries = Object.entries(value as Record<string, unknown>);
   if (entries.length === 0) return fail();
@@ -79,7 +85,13 @@ export function grantRpcUrls(
     } catch {
       return fail();
     }
-    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hash)
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.username ||
+      parsed.password ||
+      parsed.hash ||
+      LOCAL_OR_IP_HOST.test(parsed.hostname)
+    )
       return fail();
     urls[key] = url;
   }
