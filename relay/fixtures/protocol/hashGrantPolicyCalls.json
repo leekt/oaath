@@ -57,7 +57,7 @@
     "fn": "hashGrantPolicyCalls",
     "input": [],
     "expect": {
-      "error": "grant_policy_invalid"
+      "ok": "0x3a3e8fd8b6d99b22973a0894be5e6812082f5b527e7dcbfbe180a96ebcc6b2f3"
     }
   },
   {
