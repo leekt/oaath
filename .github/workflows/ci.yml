@@ -44,6 +44,9 @@ jobs:
         working-directory: relay
       - run: cargo test --workspace
         working-directory: relay
+      # The store and restart proofs the run above skips, over a throwaway
+      # cluster from the runner image's PostgreSQL binaries.
+      - run: PG_BIN="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)" relay/scripts/test-postgres.sh
       # The automation service end to end: this relay as the OAuth issuer, two
       # service replicas over a throwaway PostgreSQL, and Anvil. Loopback only.
       - run: bun run --filter @oaath/automation-server test:e2e

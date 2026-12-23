@@ -5,6 +5,8 @@
 # loopback, and is stopped and removed on exit.
 set -euo pipefail
 
+# The server refuses to start under some host locales; the cluster needs none.
+export LC_ALL=C
 PG_BIN="${PG_BIN:-/opt/homebrew/bin}"
 CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
 RELAY_DIR="$(cd "$(dirname "$0")/.." && pwd)"
