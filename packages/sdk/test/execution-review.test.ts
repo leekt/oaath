@@ -74,6 +74,32 @@ describe("public Grant execution review", () => {
     await realm.oaath.close();
   });
 
+  it.each([
+    { kind: "sudo", scope: { calls: [], expiresIn: 600 }, calls: "none" },
+    { kind: "scoped", scope: {}, calls: "onchain" },
+  ])(
+    "reports only the policies installed for an unlimited $kind session",
+    async ({ scope, calls }) => {
+      const realm = createRealm();
+      const grant = await (await realm.oaath.connect()).requestPermission(
+        permissionInput({ ...scope, perChainOperationLimit: null }),
+      );
+      const review = await grant.reviewCalls(sendCallsInput());
+      const enforcement = { calls, expiry: "onchain", operationCount: "none" };
+      expect(review).toMatchObject({
+        signer: "session",
+        enforcement,
+        perChainOperationLimit: null,
+      });
+      expect(parseOaathCallsReview(review).enforcement).toEqual(enforcement);
+      expect(() =>
+        parseOaathCallsReview({ ...review, enforcement: { ...enforcement, expiry: "none" } }),
+      ).toThrow(expect.objectContaining({ code: "oaath_client_input_invalid" }));
+      expect(realm.chain.sends).toHaveLength(0);
+      await realm.oaath.close();
+    },
+  );
+
   it("parses the versioned contract and rejects any other version with one code", async () => {
     const realm = createRealm();
     const grant = await (await realm.oaath.connect()).requestPermission(permissionInput());

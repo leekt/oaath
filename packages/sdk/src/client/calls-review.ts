@@ -94,9 +94,8 @@ function enforcement(
   });
   const consistent =
     signer === "session"
-      ? captured.calls === "onchain" &&
-        captured.expiry === "onchain" &&
-        captured.operationCount === "onchain"
+      ? captured.expiry === "onchain" &&
+        (captured.calls === "onchain" || captured.operationCount === "none")
       : captured.calls === "none" && captured.operationCount === "none";
   if (!consistent)
     return clientFail("oaath_client_input_invalid", "review enforcement contradicts its signer");

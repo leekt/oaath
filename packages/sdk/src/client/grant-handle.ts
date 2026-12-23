@@ -42,6 +42,7 @@ import {
   type GrantPolicyCoverageResult,
   type GrantState,
   type GrantTransition,
+  isSudoGrantPolicy,
   OAATH_ISSUER_VERSION,
   type OperationIdentity,
   type OperationKind,
@@ -542,7 +543,11 @@ export type OaathCallsReview = OaathCallsReviewBase &
   (
     | Readonly<{
         signer: "session";
-        enforcement: Readonly<{ calls: "onchain"; expiry: "onchain"; operationCount: "onchain" }>;
+        enforcement: Readonly<{
+          calls: "onchain" | "none";
+          expiry: "onchain";
+          operationCount: "onchain" | "none";
+        }>;
         validAfter: number;
         validUntil: number;
         perChainOperationLimit: GrantPolicy["perChainOperationLimit"];
@@ -3513,9 +3518,9 @@ export function createGrantHandle(
             ? resolved.runtime.gasPolicy.enableVerificationGasFloor.toString(10)
             : null,
         enforcement: Object.freeze({
-          calls: "onchain" as const,
-          expiry: "onchain" as const,
-          operationCount: "onchain" as const,
+          calls: isSudoGrantPolicy(policy) ? "none" : "onchain",
+          expiry: "onchain",
+          operationCount: policy.perChainOperationLimit === null ? "none" : "onchain",
         }),
         expiresAt: current.value.expiresAt,
         validAfter: policy.validAfter,

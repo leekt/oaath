@@ -22,7 +22,7 @@ export function acceptReview(value) {
   const review = parseOaathCallsReview(value);
   if (review.version !== OAATH_CALLS_REVIEW_VERSION) throw new Error("review version");
   if (!SIGNERS.has(review.signer) || !VALIDATION.has(review.validation)) throw new Error("review semantics");
-  if (review.signer === "session" && review.enforcement.calls !== "onchain") throw new Error("session enforcement");
+  if (review.signer === "session" && review.enforcement.expiry !== "onchain") throw new Error("session enforcement");
   if (review.fallback !== null && review.fallback.condition !== "conclusive_bundler_rejection")
     throw new Error("fallback condition");
   return JSON.stringify([
@@ -85,6 +85,19 @@ try {
   await grants.closeClient();
 } finally {
   await grants.close();
+}
+
+const sudo = await createLocalAnvilFixture();
+try {
+  const connection = await (await sudo.openClient()).connect();
+  const grant = await connection.requestPermission({ expiresIn: 600, calls: [] });
+  const review = await grant.reviewCalls({ chain: sudo.chainIds[0], calls });
+  acceptReview(review);
+  assert.deepEqual(review.enforcement, { calls: "none", expiry: "onchain", operationCount: "none" });
+  assert.equal(sudo.submissionCount, 0);
+  await sudo.closeClient();
+} finally {
+  await sudo.close();
 }
 
 assert.equal(rejected, "oaath_client_review_version_unsupported");
