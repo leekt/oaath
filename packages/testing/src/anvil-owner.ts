@@ -38,6 +38,8 @@ export interface LocalOwnerAnvilFixture {
   readonly rpcUrl: string;
   readonly address: Hex;
   readonly wallet: OwnerWallet;
+  /** Signs a raw 32-byte digest only for the local ECDSA root. No message prefix. */
+  readonly signOwnerDigest: ((hash: Hex) => Promise<Hex>) | null;
   /** The account's raw P-256 root owner key when `owner: "p256"`, counted in `signatureCount`. */
   readonly ownerKey: Readonly<KeyProfile> | null;
   readonly signatureCount: number;
@@ -74,7 +76,7 @@ export async function createLocalOwnerAnvilFixture(
     sessionValidation?: "rejected" | "unavailable";
   } = {},
 ): Promise<Readonly<LocalOwnerAnvilFixture>> {
-  const chainId = input.chainId ?? 143;
+  const chainId = input.chainId ?? 31_337;
   if (!Number.isSafeInteger(chainId) || chainId < 1) throw new Error("local_fixture_chain_invalid");
   const directory = await mkdtemp(join(tmpdir(), "oaath-owner-fixture-"));
   const p256Owner = input.owner === "p256";
@@ -86,6 +88,7 @@ export async function createLocalOwnerAnvilFixture(
   let bundlerServer: Promise<{ server: Server; url: string }> | undefined;
   let closed = false;
   async function close() {
+    closed = true;
     const results = await Promise.allSettled([
       client?.close(),
       Promise.resolve().then(() => chain.stop()),
@@ -94,7 +97,6 @@ export async function createLocalOwnerAnvilFixture(
       ),
     ]);
     await rm(directory, { recursive: true, force: true });
-    closed = true;
     if (results.some((r) => r.status === "rejected"))
       throw new Error("local_fixture_cleanup_failed");
   }
@@ -266,10 +268,8 @@ export async function createLocalOwnerAnvilFixture(
         }
         result = {
           callGasLimit: toHex(5_000_000),
-          // Cold installation includes call, time, and operation-limit policies.
-          // The fixture must fit this on ordinary EVM chains, without
-          // relying on a chain-specific gas multiplier.
-          verificationGasLimit: toHex(1_000_000),
+          // Cover cold WebAuthn installation even without chain 143's SDK gas floor.
+          verificationGasLimit: toHex(2_000_000),
           preVerificationGas: toHex(100_000),
         };
       } else if (method === "eth_getUserOperationReceipt") {
@@ -382,6 +382,16 @@ export async function createLocalOwnerAnvilFixture(
       rpcUrl: chain.url,
       address,
       wallet,
+      signOwnerDigest:
+        input.wallet === "browser" || p256Owner
+          ? null
+          : async (hash: Hex) => {
+              if (closed) throw new Error("local_fixture_closed");
+              if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/u.test(hash))
+                throw new Error("local_fixture_digest_invalid");
+              signatures++;
+              return owner.sign({ hash });
+            },
       ownerKey,
       createChainPorts: ports,
       async chainDescriptors() {

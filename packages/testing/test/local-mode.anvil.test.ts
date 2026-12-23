@@ -581,6 +581,7 @@ describe.skipIf(process.env.OAATH_REQUIRE_ANVIL !== "1")("issuer-free local mode
       origin: "https://consumer.example",
     });
     try {
+      expect(fixture.signOwnerDigest).toBeNull();
       // Owner mode: the P-256 key is proven as the account's onchain root owner.
       const direct = await owned
         .account(fixture.address)
