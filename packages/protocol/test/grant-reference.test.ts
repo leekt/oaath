@@ -71,8 +71,14 @@ describe("hashGrantPolicyCalls", () => {
     expect(hashGrantPolicyCalls(differentValue)).not.toBe(whole);
   });
 
-  it("rejects an empty, unsorted, or duplicated call set", () => {
-    expect(() => hashGrantPolicyCalls([])).toThrow(OaathGrantPolicyError);
+  it("hashes sudo as the canonical empty ABI call array in the calls domain", () => {
+    expect(hashGrantPolicyCalls([])).toBe(
+      "0x3a3e8fd8b6d99b22973a0894be5e6812082f5b527e7dcbfbe180a96ebcc6b2f3",
+    );
+    expect(hashGrantPolicyCalls([])).not.toBe(hashGrantPolicyCalls(clone(calls)));
+  });
+
+  it("rejects an unsorted or duplicated call set", () => {
     expect(() => hashGrantPolicyCalls([...clone(calls)].reverse())).toThrow(OaathGrantPolicyError);
     const duplicated = clone(calls);
     expect(() => hashGrantPolicyCalls([duplicated[0], duplicated[0]])).toThrow(
