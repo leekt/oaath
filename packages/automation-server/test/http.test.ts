@@ -238,20 +238,35 @@ describe.skipIf(!postgresAvailable)("HTTP API", () => {
     );
   });
 
-  it("lists runs without a slot beside the occurrences", async () => {
+  it("pages every kind of run once, by scheduled time", async () => {
     const alice = await session("alice");
     const plan = (await create(alice, "k-runs")).json;
-    for (const [key, kind, slot, status] of [
-      ["setup", "setup", null, "finalized"],
-      ["occurrence:0", "occurrence", 0, "due"],
-    ] as const)
+    const inserted = [
+      ["setup", "setup", null, 1],
+      ["occurrence:0", "occurrence", 0, 2],
+      ["request:b", "request", null, 3],
+      ["request:a", "request", null, 3],
+      ["cancel", "cancel", null, 4],
+    ] as const;
+    for (const [key, kind, slot, at] of inserted)
       await service.context.pool.query(
-        "INSERT INTO automation_runs(chain_id,plan_id,run_key,kind,slot,lane,scheduled_at,status) VALUES(31337,$1,$2,$3,$4,0,1,$5)",
-        [plan.id, key, kind, slot, status],
+        "INSERT INTO automation_runs(chain_id,plan_id,run_key,kind,slot,lane,scheduled_at,status) VALUES(31337,$1,$2,$3,$4,0,$5,'finalized')",
+        [plan.id, key, kind, slot, at],
       );
-    const runs = (await call("GET", `/v1/plans/${plan.id}/runs`, alice)).json.runs;
-    expect(runs.map((run: { kind: string }) => run.kind)).toEqual(["setup", "occurrence"]);
-    const next = (await call("GET", `/v1/plans/${plan.id}/runs?after=0`, alice)).json.runs;
-    expect(next.map((run: { kind: string }) => run.kind)).toEqual(["setup"]);
+    const read = async (query: string) =>
+      (await call("GET", `/v1/plans/${plan.id}/runs${query}`, alice)).json;
+    const pages: string[][] = [];
+    let next: string | null = null;
+    do {
+      const after: string = next === null ? "" : `&after=${encodeURIComponent(next)}`;
+      const page = await read(`?limit=2${after}`);
+      pages.push(page.runs.map((run: { id: string }) => run.id));
+      next = page.next;
+    } while (next !== null);
+    expect(pages).toEqual([["setup", "occurrence:0"], ["request:a", "request:b"], ["cancel"]]);
+    // A page that ends exactly at the last run has no next page.
+    expect((await read("?limit=5")).next).toBeNull();
+    expect((await read("?after=request%3Anone")).error.code).toBe("page_invalid");
+    expect((await read("?limit=x")).error.code).toBe("page_invalid");
   });
 });
