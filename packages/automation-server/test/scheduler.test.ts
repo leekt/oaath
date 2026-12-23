@@ -1,6 +1,7 @@
 import { createPlanTerms, hashPlanTerms } from "@oaath/automation";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ServiceContext } from "../src/context.js";
+import { initializeSchema } from "../src/db.js";
 import { tick } from "../src/scheduler.js";
 import { ACCOUNT, definition, testContext } from "./support/fixture.js";
 import { postgresAvailable, startCluster, type TestCluster } from "./support/postgres.js";
@@ -57,6 +58,18 @@ describe.skipIf(!postgresAvailable)("scheduler", () => {
     cluster = await startCluster();
   });
   afterAll(() => cluster?.stop());
+
+  it("refuses a database whose plans were stored under the previous schema", async () => {
+    const context = await testContext(await cluster.database(), { now: START });
+    await initializeSchema(context.pool);
+    await context.pool.query(
+      "UPDATE automation_schema SET version='oaath.automation-postgres-schema/v3'",
+    );
+    await expect(initializeSchema(context.pool)).rejects.toMatchObject({
+      code: "schema_unsupported",
+    });
+    await context.pool.end();
+  });
 
   it("keeps an authorized plan waiting for setup past its first slot, then admits by activation", async () => {
     const clock = { now: START - 50 };

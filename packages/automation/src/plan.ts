@@ -30,7 +30,7 @@ import {
 } from "./definition.js";
 import { AutomationError } from "./error.js";
 
-export const AUTOMATION_PLAN_VERSION = "oaath.automation-plan/v1" as const;
+export const AUTOMATION_PLAN_VERSION = "oaath.automation-plan/v2" as const;
 
 /** Furthest a plan may start in the future. */
 const MAX_START_DELAY_SECONDS = 365 * 86400;
