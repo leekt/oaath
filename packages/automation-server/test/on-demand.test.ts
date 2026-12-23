@@ -94,8 +94,7 @@ describe.skipIf(!postgresAvailable)("on-demand plans", () => {
       expect(created.json.terms).toMatchObject({
         kind: "on-demand",
         chains: [31337, 31338],
-        startAt: START,
-        endAt: START + 7 * DAY,
+        validFor: 7 * DAY,
       });
       const planId = created.json.id as string;
       const body = { chainId: 31337, calls: [deployCall()], idempotencyKey: "op-1" };
@@ -397,13 +396,22 @@ describe.skipIf(!postgresAvailable)("on-demand plans", () => {
       await context.pool.end();
     });
 
-    it("expires without a setup diagnostic when approved but never admitted", async () => {
+    it("expires at the approved window's end, without a setup diagnostic", async () => {
       const clock = { now: START + 10 };
       const context = await testContext(await cluster.database(), clock);
       const planId = `0x${"b1".repeat(32)}` as const;
       await insertPlan(context, planId);
-      await context.pool.query("UPDATE automation_plans SET status='authorized'");
-      clock.now = START + DAY;
+      const status = async () =>
+        (await context.pool.query("SELECT status FROM automation_plans")).rows[0].status;
+      // A draft holds no authority and outlives `validFor`; the window opens at authorization.
+      clock.now = START + 2 * DAY;
+      await tick(context);
+      expect(await status()).toBe("draft");
+      await context.pool.query(
+        "UPDATE automation_plans SET status='authorized', permission=jsonb_build_object('validUntil', $1::bigint)",
+        [clock.now + DAY - 1],
+      );
+      clock.now += DAY;
       await tick(context);
       const plan = await context.pool.query("SELECT status, diagnostic FROM automation_plans");
       expect(plan.rows).toEqual([{ status: "expired", diagnostic: null }]);
@@ -426,7 +434,7 @@ describe.skipIf(!postgresAvailable)("on-demand plans", () => {
         idempotencyKey: "a",
       });
       // Past the end an open run keeps the plan active until it closes.
-      clock.now = START + DAY;
+      clock.now = START + 10 + DAY;
       await tick(context);
       expect(await status()).toBe("active");
       await context.pool.query("UPDATE automation_runs SET status='finalized'");

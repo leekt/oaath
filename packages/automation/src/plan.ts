@@ -70,7 +70,10 @@ export interface ScheduledPlanTerms {
   readonly schedule: Readonly<AutomationPlanSchedule>;
 }
 
-/** An on-demand plan's terms: its chains and validity window. */
+/**
+ * An on-demand plan's terms: its chains and how long it lasts. The window itself
+ * is the Grant policy's: it opens when authorization starts, not at creation.
+ */
 export interface OnDemandPlanTerms {
   readonly version: typeof AUTOMATION_PLAN_VERSION;
   readonly kind: "on-demand";
@@ -78,10 +81,8 @@ export interface OnDemandPlanTerms {
   readonly account: Address;
   readonly chains: readonly number[];
   readonly automation: Readonly<{ id: string; hash: Hex }>;
-  /** Unix seconds the plan was created. */
-  readonly startAt: number;
-  /** Exclusive: `startAt + validFor`; the Grant's validUntil is `endAt - 1`. */
-  readonly endAt: number;
+  /** Seconds the Grant is valid from the start of its authorization. */
+  readonly validFor: number;
 }
 
 export type AutomationPlanTerms = ScheduledPlanTerms | OnDemandPlanTerms;
@@ -148,8 +149,7 @@ function onDemandTerms(
     account: input.account,
     chains: definition.chains,
     automation: Object.freeze({ id: definition.id, hash: hashAutomation(definition) }),
-    startAt: input.now,
-    endAt: input.now + (validFor as number),
+    validFor: validFor as number,
   });
 }
 
@@ -157,7 +157,7 @@ function onDemandTerms(
  * Freezes one plan: for a scheduled definition, validated parameters, the
  * concrete schedule, and the definition hash (every declared call is resolved
  * once here, so a value that cannot be encoded fails at creation rather than
- * at execution); for an on-demand definition, its chains and validity window.
+ * at execution); for an on-demand definition, its chains and length of validity.
  */
 export function createPlanTerms(
   definition: ScheduledAutomationDefinition,
@@ -235,9 +235,9 @@ export function hashPlanTerms(terms: AutomationPlanTerms): Hex {
   return keccak256(stringToHex(canonicalJson(terms))) as Hex;
 }
 
-/** Exclusive Unix seconds at which the plan's terms end, either kind. */
-export function planEnd(terms: AutomationPlanTerms): number {
-  return terms.kind === "on-demand" ? terms.endAt : terms.schedule.endAt;
+/** Exclusive Unix seconds at which a scheduled plan's terms end. */
+export function planEnd(terms: ScheduledPlanTerms): number {
+  return terms.schedule.endAt;
 }
 
 /** The chains the plan's Grant is used on, either kind. */
@@ -352,7 +352,7 @@ export function planOperationCount(
 /**
  * The Grant policy the owner approves: exactly the declared contract
  * functions (on-demand: the declared calls), valid from `validAfter` until the
- * terms end, for at most the plan's operations (on-demand: the declared per-chain
+ * schedule ends (on-demand: for `validFor` seconds), for at most the plan's operations (on-demand: the declared per-chain
  * limit). A definition can never authorize a call it does not declare.
  */
 export function derivePlanPolicy(
@@ -363,12 +363,12 @@ export function derivePlanPolicy(
   if (definition.kind === "on-demand") {
     if (terms.kind !== "on-demand")
       return invalid("plan_invalid", "terms belong to another automation");
-    // An on-demand plan allows exactly the declared calls, per chain count, until its end.
+    // An on-demand plan allows exactly the declared calls, per chain count, for its length.
     return parseGrantPolicy({
       version: OAATH_GRANT_POLICY_VERSION,
       calls: definition.calls.map((call) => ({ ...call, argumentEquals: [] })),
       validAfter,
-      validUntil: terms.endAt - 1,
+      validUntil: validAfter + terms.validFor - 1,
       perChainOperationLimit: definition.limits.operationsPerChain,
     });
   }

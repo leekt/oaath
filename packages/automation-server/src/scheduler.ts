@@ -41,6 +41,9 @@
  *
  * ```text
  * plan     draft -> awaiting_consent -> authorized -> active <-> paused   (active at once)
+ * window   opens when authorization starts and lasts the terms' `validFor`; the
+ *          policy the root approves holds it. Starting again before approval
+ *          opens a new one. A draft never authorized holds no authority and no end.
  *          active|paused --Grant end, no run open--> expired; never completed
  *          any open plan -> cancelling --no run open--> cancelled (no cancel calls)
  * request  admitted by `admitRequest` (POST /v1/plans/{id}/operations) in one
@@ -66,21 +69,21 @@
 import { createHash } from "node:crypto";
 import {
   canonicalJson,
-  planEnd,
   type ScheduledAutomationDefinition,
   type ScheduledPlanTerms,
   slotTime,
 } from "@oaath/automation";
 import { evaluateGrantPolicyCoverage, type GrantPolicy } from "@oaath/protocol";
-import { type PlanRow, type ServiceContext, ServiceError } from "./context.js";
+import { grantEnd, type PlanRow, type ServiceContext, ServiceError } from "./context.js";
 import { type Client, transaction } from "./db.js";
 import type { RunRow } from "./executor.js";
 import { redeemPendingConsent } from "./oauth.js";
 import { idempotencyKey } from "./plans.js";
 
 const OPEN_RUN = "status IN ('due','claimed','prepared','submitted','observed')";
-/** The terms' exclusive end (`planEnd`) in SQL, either kind. */
-const TERMS_END = "COALESCE(terms->'schedule'->>'endAt', terms->>'endAt')::bigint";
+/** `grantEnd` in SQL: LEAST ignores a missing side, and is NULL when neither has an end. */
+const GRANT_END =
+  "LEAST((terms->'schedule'->>'endAt')::bigint, (permission->>'validUntil')::bigint + 1)";
 const BATCH = 32;
 
 async function openRuns(client: Client, planId: string): Promise<number> {
@@ -130,13 +133,6 @@ function runLane(
 ): number {
   if (kind !== "occurrence") return 0;
   return (slot as number) + (scheduled(plan).definition.setup.length > 0 ? 1 : 0);
-}
-
-/** Unix seconds from which the plan's Grant no longer validates: its approved policy's end, never after the terms' end. */
-function grantEnd(plan: PlanRow): number {
-  const endAt = planEnd(plan.terms);
-  const validUntil = plan.permission?.validUntil ?? null;
-  return validUntil === null ? endAt : Math.min(endAt, validUntil + 1);
 }
 
 async function insertRun(
@@ -289,7 +285,7 @@ async function admitCancellation(client: Client, now: number): Promise<void> {
       plan.definition.kind === "on-demand" ||
       plan.definition.cancel.length === 0 ||
       touched.rowCount === 0 ||
-      now >= planEnd(plan.terms)
+      now >= grantEnd(plan)
     ) {
       await client.query(
         "UPDATE automation_plans SET status='cancelled', revision=revision+1 WHERE id=$1 AND status='cancelling'",
@@ -467,7 +463,7 @@ export async function admitRequest(
 export async function tick(context: ServiceContext): Promise<void> {
   const now = context.now();
   await transaction(context.pool, async (client) => {
-    // Unapproved plans expire at the terms' end. An authorized plan waits for
+    // Unapproved plans expire at the same end; an on-demand draft has none yet. An authorized plan waits for
     // its setup until the Grant end, then expires: nothing can validate after it.
     // Only a plan that declares a setup can expire for want of one.
     await client.query(
@@ -475,7 +471,7 @@ export async function tick(context: ServiceContext): Promise<void> {
          diagnostic=CASE WHEN status='authorized' AND jsonb_array_length(COALESCE(definition->'setup','[]'))>0
            THEN 'setup_not_included' ELSE diagnostic END
        WHERE status IN ('draft','awaiting_consent','authorized')
-         AND LEAST(${TERMS_END}, COALESCE((permission->>'validUntil')::bigint + 1, ${TERMS_END}))<=$1`,
+         AND ${GRANT_END}<=$1`,
       [now],
     );
     await admitSetup(client, now);

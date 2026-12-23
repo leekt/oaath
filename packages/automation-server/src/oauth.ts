@@ -21,7 +21,7 @@
  * @author taek <leekt216@gmail.com>
  */
 import { createHash, randomBytes } from "node:crypto";
-import { derivePlanPolicy, planChains, planEnd } from "@oaath/automation";
+import { derivePlanPolicy, planChains } from "@oaath/automation";
 import {
   advanceGrant,
   applyPermissionDecision,
@@ -105,7 +105,8 @@ export async function startAuthorization(
   const policy = derivePlanPolicy(plan.definition, plan.terms, context.now());
   const expected = {
     policy,
-    expiresAt: planEnd(plan.terms),
+    // `derivePlanPolicy` always bounds the policy.
+    expiresAt: (policy.validUntil as number) + 1,
     deviceId: signer.deviceId,
     signer: signer.address,
   };
@@ -186,7 +187,7 @@ export async function completeAuthorization(
   const code = query.get("code");
   if (query.get("error") !== null || code === null) {
     await context.pool.query(
-      "UPDATE automation_plans SET status='draft', revision=revision+1, oauth_state=NULL, oauth=NULL, diagnostic='consent_declined' WHERE id=$1 AND oauth_state=$2",
+      "UPDATE automation_plans SET status='draft', revision=revision+1, permission=NULL, oauth_state=NULL, oauth=NULL, diagnostic='consent_declined' WHERE id=$1 AND oauth_state=$2",
       [plan.id, state],
     );
     return { planId: plan.id, status: "declined", returnTo: plan.return_to };
@@ -249,7 +250,7 @@ async function redeem(
     }
     if (code === "issuer_access_denied" || code === "issuer_invalid_grant") {
       await context.pool.query(
-        "UPDATE automation_plans SET status='draft', revision=revision+1, oauth=NULL, oauth_state=NULL, next_consent_at=NULL, diagnostic='consent_declined' WHERE id=$1 AND status='awaiting_consent'",
+        "UPDATE automation_plans SET status='draft', revision=revision+1, permission=NULL, oauth=NULL, oauth_state=NULL, next_consent_at=NULL, diagnostic='consent_declined' WHERE id=$1 AND status='awaiting_consent'",
         [plan.id],
       );
       return "declined";

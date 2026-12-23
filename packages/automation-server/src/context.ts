@@ -4,7 +4,7 @@
  *
  * @author taek <leekt216@gmail.com>
  */
-import type { AutomationDefinition, AutomationPlanTerms } from "@oaath/automation";
+import { type AutomationDefinition, type AutomationPlanTerms, planEnd } from "@oaath/automation";
 import type { GrantPolicy } from "@oaath/protocol";
 import type { OaathBindingInput } from "@oaath/sdk/advanced";
 import type { CetaneChainCapability } from "@oaath/sdk/cetane";
@@ -50,6 +50,17 @@ export interface PlanRow {
   readonly next_at: number;
   readonly created_at: number;
   readonly diagnostic: string | null;
+}
+
+/**
+ * Exclusive Unix seconds from which nothing of the plan can validate: the
+ * schedule's end and the approved policy's, whichever is first. An on-demand
+ * plan has none until its authorization starts.
+ */
+export function grantEnd(plan: PlanRow): number {
+  const end = plan.terms.kind === "scheduled" ? planEnd(plan.terms) : Number.POSITIVE_INFINITY;
+  const validUntil = plan.permission?.validUntil ?? null;
+  return validUntil === null ? end : Math.min(end, validUntil + 1);
 }
 
 export class ServiceError extends Error {

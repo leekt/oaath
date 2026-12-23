@@ -289,16 +289,15 @@ describe("on-demand automations", () => {
     expect(plan).toMatchObject({
       kind: "on-demand",
       chains: [1, 8453],
-      startAt: now,
-      endAt: now + 7 * 86400,
+      validFor: 7 * 86400,
     });
-    expect(planEnd(plan)).toBe(now + 7 * 86400);
+    // The window opens at authorization, however long after creation.
     const policy = derivePlanPolicy(definition, plan, now + 10);
     expect(policy).toEqual({
       version: OAATH_GRANT_POLICY_VERSION,
       calls: definition.calls.map((call) => ({ ...call, argumentEquals: [] })),
       validAfter: now + 10,
-      validUntil: now + 7 * 86400 - 1,
+      validUntil: now + 10 + 7 * 86400 - 1,
       perChainOperationLimit: { count: 20, intervalSeconds: 86400 },
     });
     // Terms of the other kind never derive a policy.
