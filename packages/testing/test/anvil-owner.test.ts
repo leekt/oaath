@@ -2,7 +2,7 @@ import {
   OAATH_KERNEL_RATE_LIMIT_POLICY,
   OAATH_KERNEL_RATE_LIMIT_POLICY_RUNTIME_CODE_HASH,
 } from "@oaath/sdk/kernel";
-import { createPublicClient, http, keccak256 } from "viem";
+import { createPublicClient, http, keccak256, recoverAddress } from "viem";
 import { describe, expect, it } from "vitest";
 import deployments from "../../contracts/artifacts/KernelV4Runtime.json" with { type: "json" };
 import { createLocalOwnerAnvilFixture } from "../src/anvil-owner.js";
@@ -10,11 +10,32 @@ import { createLocalOwnerAnvilFixture } from "../src/anvil-owner.js";
 (process.env.OAATH_REQUIRE_ANVIL === "1" ? describe : describe.skip)(
   "existing owner fixture",
   () => {
+    it("signs a raw digest with the local ECDSA owner until close", async () => {
+      const fixture = await createLocalOwnerAnvilFixture();
+      const hash = keccak256("0x1234");
+      const sign = fixture.signOwnerDigest;
+      try {
+        expect(fixture.chainId).toBe(31_337);
+        if (!sign) throw new Error("missing local ECDSA signer");
+        await expect(sign("0x1234")).rejects.toThrow("local_fixture_digest_invalid");
+        expect(fixture.signatureCount).toBe(0);
+        const address = await recoverAddress({ hash, signature: await sign(hash) });
+        expect(address.toLowerCase()).toBe(fixture.wallet.account?.address.toLowerCase());
+        expect(fixture.signatureCount).toBe(1);
+        expect(fixture.bundlerSubmissionCount).toBe(0);
+      } finally {
+        await fixture.close();
+      }
+      await expect(sign(hash)).rejects.toThrow("local_fixture_closed");
+      expect(fixture.signatureCount).toBe(1);
+    });
+
     it.each(["local", "browser"] as const)(
       "recovers a %s owner operation after a rejected bundler submission",
       async (wallet) => {
         const fixture = await createLocalOwnerAnvilFixture({ wallet, bundler: "reject" });
         try {
+          if (wallet === "browser") expect(fixture.signOwnerDigest).toBeNull();
           const publicClient = createPublicClient({
             transport: http(fixture.rpcUrl, { retryCount: 0 }),
           });

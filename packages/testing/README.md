@@ -18,6 +18,12 @@ permission with one all-chain approval, then reuses it silently. Fixed fixture
 gas limits prove execution, not production bundler estimation. Recovery descriptor
 `oaath.local-anvil-recovery/v1` binds the existing address and rejects old versions.
 
+`createLocalOwnerAnvilFixture()` defaults to chain 31337. Pass `chainId` to
+override it. With the default local ECDSA root, `await fixture.signOwnerDigest(hash)`
+signs a 32-byte hex digest directly and increments `signatureCount`. The key
+stays inside the fixture. The function rejects after `close()`. Browser wallets
+and P-256 roots expose `null` for this function.
+
 For existing v3.3 owner and local-session flows, use
 `createLocalOwnerAnvilFixture({ chainId, wallet: "browser" })`. Its `wallet`
 implements a local EIP-1193 owner and `rpcFetch(Request)` handles POST requests
