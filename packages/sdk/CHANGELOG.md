@@ -1,5 +1,15 @@
 # @oaath/sdk
 
+## 0.4.1
+
+### Patch Changes
+
+- ed9ab21: `rpcUrls` in a grant request refuses IP literals and localhost names.
+- `reviewCalls` reports as `onchain` only the limits that the approved policy installs. A sudo permission enforces expiry only, and a permission without a count limit reports `operationCount: "none"`.
+- 2b7e8b5: Wait for the v4 session start boundary before estimation or submission, including on quiet chains. Custom chain readers must support `latest_block_timestamp` in bigint seconds.
+- Updated dependencies [9e69a6e]
+  - @oaath/protocol@0.4.1
+
 ## 0.4.0
 
 ### Minor Changes
