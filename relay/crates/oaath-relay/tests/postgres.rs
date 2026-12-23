@@ -4,7 +4,7 @@
 //! Every step recreates the pool, store, and relay, so the durable rows alone
 //! decide what may still happen. Requires `OAATH_TEST_POSTGRES=1` and
 //! `OAATH_TEST_POSTGRES_URL`; `relay/scripts/test-postgres.sh` provides both
-//! with a throwaway cluster. Skipped otherwise.
+//! with a throwaway cluster, in CI too. Skipped otherwise.
 
 mod support;
 
@@ -1171,6 +1171,14 @@ async fn keeps_an_imported_account_and_refuses_its_second_import_across_restarts
 
 /// A registered client's approved login code, decided by a fresh root.
 async fn login_code(h: &Harness) -> (String, String, String) {
+    login_code_for(h, "openid", &[]).await
+}
+
+async fn login_code_for(
+    h: &Harness,
+    scope: &str,
+    extra: &[(&str, &str)],
+) -> (String, String, String) {
     let client = h
         .send(post(
             "/oauth/clients",
@@ -1180,19 +1188,16 @@ async fn login_code(h: &Harness) -> (String, String, String) {
         .await;
     let client_id = text(client.ok(201), "client_id").to_owned();
     let challenge = code_challenge();
-    let pushed = h
-        .send(oauth_form(
-            "/oauth/par",
-            &[
-                ("client_id", &client_id),
-                ("redirect_uri", REDIRECT_URI),
-                ("response_type", "code"),
-                ("code_challenge", &challenge),
-                ("code_challenge_method", "S256"),
-                ("scope", "openid"),
-            ],
-        ))
-        .await;
+    let mut pairs = vec![
+        ("client_id", client_id.as_str()),
+        ("redirect_uri", REDIRECT_URI),
+        ("response_type", "code"),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "S256"),
+        ("scope", scope),
+    ];
+    pairs.extend_from_slice(extra);
+    let pushed = h.send(oauth_form("/oauth/par", &pairs)).await;
     let id = text(pushed.ok(201), "request_uri")
         .rsplit(':')
         .next()
@@ -1242,6 +1247,92 @@ async fn releases_exactly_one_token_exchange_across_independent_connections() {
     let mut statuses = [a.status, b.status, c.status];
     statuses.sort();
     assert_eq!(statuses, [200, 400, 400]);
+    shutdown(first).await;
+    shutdown(second).await;
+    shutdown(third).await;
+}
+
+const RESOURCE: &str = "https://resource.example/mcp";
+
+/// A resource server's login, exchanged for its first refresh token.
+async fn resource_login(h: &Harness) -> (String, String) {
+    let (client_id, _, code) =
+        login_code_for(h, "orchestra:register", &[("resource", RESOURCE)]).await;
+    let exchanged = h
+        .send(oauth_form(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client_id),
+                ("code", &code),
+                ("code_verifier", CODE_VERIFIER),
+                ("redirect_uri", REDIRECT_URI),
+                ("resource", RESOURCE),
+            ],
+        ))
+        .await;
+    let token = text(exchanged.ok(200), "refresh_token").to_owned();
+    (client_id, token)
+}
+
+fn refresh(client_id: &str, token: &str) -> axum::http::Request<axum::body::Body> {
+    oauth_form(
+        "/oauth/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("client_id", client_id),
+            ("refresh_token", token),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn renews_a_resource_login_across_restarts() {
+    let Some(url) = database() else { return };
+    let fixture = Fixture::create(url).await;
+    let clock = TestClock::new();
+    let first = fixture.process(clock.clone()).await;
+    let (client_id, login_token) = resource_login(&first).await;
+    shutdown(first).await;
+
+    // The durable row alone renews the login, and spends its token.
+    let second = fixture.process(clock.clone()).await;
+    let renewed = second.send(refresh(&client_id, &login_token)).await;
+    let next = text(renewed.ok(200), "refresh_token").to_owned();
+    shutdown(second).await;
+
+    let third = fixture.process(clock).await;
+    let spent = third.send(refresh(&client_id, &login_token)).await;
+    assert_eq!(spent.status, 400);
+    assert_eq!(spent.body["error"], json!("invalid_grant"));
+    third.send(refresh(&client_id, &next)).await.ok(200);
+    shutdown(third).await;
+}
+
+#[tokio::test]
+async fn renews_one_refresh_token_once_across_independent_connections() {
+    let Some(url) = database() else { return };
+    let fixture = Fixture::create(url).await;
+    let clock = TestClock::new();
+    let first = fixture.process(clock.clone()).await;
+    let second = fixture.process(clock.clone()).await;
+    let third = fixture.process(clock).await;
+    let (client_id, token) = resource_login(&first).await;
+    let (a, b, c) = tokio::join!(
+        first.send(refresh(&client_id, &token)),
+        second.send(refresh(&client_id, &token)),
+        third.send(refresh(&client_id, &token)),
+    );
+    let mut statuses = [a.status, b.status, c.status];
+    statuses.sort();
+    assert_eq!(statuses, [200, 400, 400]);
+    // Only the winner's successor exists, and it renews.
+    let winner = [&a, &b, &c]
+        .into_iter()
+        .find(|reply| reply.status == 200)
+        .unwrap();
+    let next = text(winner.ok(200), "refresh_token").to_owned();
+    first.send(refresh(&client_id, &next)).await.ok(200);
     shutdown(first).await;
     shutdown(second).await;
     shutdown(third).await;
