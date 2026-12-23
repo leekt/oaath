@@ -112,8 +112,9 @@ replay):
 
 The same `idempotencyKey` with the same body returns the same run; a different
 body is `409 idempotency_conflict`. `GET /v1/plans/{id}/runs/{runId}` (URL-encode
-the id) returns the same `{ run }`; `GET /v1/plans/{id}/runs` lists runs in that
-shape. Journal the run's `operation` (UserOperation hash) and `transactionHash`
+the id) returns the same `{ run }`; `GET /v1/plans/{id}/runs?limit=50` lists
+`{ runs, next }` in that shape, oldest `scheduledAt` first, at most 100 a page.
+Read on with `after=<next>` (a run id, URL-encoded) until `next` is null. Journal the run's `operation` (UserOperation hash) and `transactionHash`
 from there; a lost reply is recovered by replaying the same key, never by a new
 one.
 

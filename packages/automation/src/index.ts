@@ -181,11 +181,12 @@ export function createAutomation(options: AutomationClientOptions) {
     create: (input: CreatePlan) => request<Plan>("POST", "/v1/plans", input),
     get: (id: string) => request<Plan>("GET", path(id)),
     list: () => request<{ plans: readonly Plan[] }>("GET", "/v1/plans"),
-    runs: (id: string, page: Readonly<{ after?: number; limit?: number }> = {}) =>
-      request<{ runs: readonly Run[] }>(
+    /** One page of runs, oldest scheduled first; pass `next` as `after` until it is null. */
+    runs: (id: string, page: Readonly<{ after?: string; limit?: number }> = {}) =>
+      request<{ runs: readonly Run[]; next: string | null }>(
         "GET",
         `${path(id)}/runs?${new URLSearchParams({
-          after: String(page.after ?? -1),
+          ...(page.after === undefined ? {} : { after: page.after }),
           limit: String(page.limit ?? 50),
         })}`,
       ),

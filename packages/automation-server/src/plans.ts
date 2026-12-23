@@ -180,19 +180,39 @@ export async function listPlans(context: ServiceContext, principal: Principal) {
   return { plans: await Promise.all(rows.map((row) => projectPlan(context, row))) };
 }
 
+/**
+ * One page of the plan's runs, oldest scheduled first. `after` is the id of the
+ * last run already read; `next` is the cursor of the following page, null on
+ * the last one. Every kind of run pages alike, with or without a slot.
+ */
 export async function listRuns(context: ServiceContext, plan: PlanRow, query: URLSearchParams) {
-  const after = Number(query.get("after") ?? -1);
-  const limit = Number(query.get("limit") ?? 50);
-  if (!Number.isSafeInteger(after) || !Number.isSafeInteger(limit))
-    throw new ServiceError("page_invalid", 422);
+  const after = query.get("after");
+  const requested = Number(query.get("limit") ?? 50);
+  if (!Number.isSafeInteger(requested)) throw new ServiceError("page_invalid", 422);
+  const limit = Math.min(Math.max(requested, 1), 100);
+  const cursor =
+    after === null
+      ? null
+      : (
+          await context.pool.query(
+            "SELECT scheduled_at FROM automation_runs WHERE plan_id=$1 AND run_key=$2",
+            [plan.id, after],
+          )
+        ).rows[0];
+  if (cursor === undefined) throw new ServiceError("page_invalid", 422);
   const rows = (
     await context.pool.query(
-      `SELECT * FROM automation_runs WHERE plan_id=$1 AND (slot IS NULL OR slot>$2)
-       ORDER BY COALESCE(slot,-1), run_key LIMIT $3`,
-      [plan.id, after, Math.min(Math.max(limit, 1), 100)],
+      `SELECT * FROM automation_runs
+       WHERE plan_id=$1 AND ($2::text IS NULL OR (scheduled_at, run_key) > ($3::bigint, $2::text))
+       ORDER BY scheduled_at, run_key LIMIT $4`,
+      [plan.id, after, cursor?.scheduled_at ?? null, limit + 1],
     )
-  ).rows;
-  return { runs: rows.map(projectRun) };
+  ).rows as RunRow[];
+  const page = rows.slice(0, limit);
+  return {
+    runs: page.map(projectRun),
+    next: rows.length > limit ? (page.at(-1) as RunRow).run_key : null,
+  };
 }
 
 /** One run as the API shows it. `id` is its key: stable for the life of the plan. */
