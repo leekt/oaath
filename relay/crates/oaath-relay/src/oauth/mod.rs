@@ -7,7 +7,9 @@
 //!                      signer and account a verified id_token_hint or
 //!                      login_hint bound) ->
 //!                      request + decision (+ code) written together at decision
-//!                      -> code consumed once at /oauth/token
+//!                      -> code consumed once at /oauth/token, in one
+//!                      transaction with the artifact claim and the token it
+//!                      stores
 //!                      -> a resource login's refresh token, single use: each
 //!                      refresh revokes it and inserts the next in one
 //!                      transaction
@@ -17,8 +19,9 @@
 //! resource occupied?   one decision per PAR id; a consumed code is terminal
 //! retry safe?          decide: refused once decided; the redirect endpoint
 //!                      reopens the sealed code, never minting a second one.
-//!                      token and refresh: never retried; a lost reply
-//!                      restarts login
+//!                      token: a failure before its commit leaves the code
+//!                      usable. token and refresh: a lost reply is never
+//!                      retried and restarts login
 //! forbidden            decide after expiry; a second decision; a signer that is
 //!                      not a member of the account; a token with the wrong
 //!                      client, redirect, or verifier (burns the code)
@@ -59,7 +62,9 @@ use crate::authorization::artifact::claim_encrypted_artifact;
 use crate::authorization::challenge::{
     is_code_challenge_s256, random_identifier, sha256_base64url,
 };
-use crate::authorization::code::{ConsumeAuthorizationCode, consume_authorization_code};
+use crate::authorization::code::{
+    ConsumeAuthorizationCode, ConsumeOutcome, consume_authorization_code,
+};
 use crate::clock::{RelayClock, relay_now};
 use crate::error::{RelayErrorCode, RelayResult};
 use crate::grant::details::{
@@ -1191,69 +1196,74 @@ pub async fn exchange_code(
         pending::PendingGate::Denied => return Err(RelayErrorCode::AccessDenied.into()),
         pending::PendingGate::Exchange => {}
     }
-    let consumed = consume_authorization_code(
-        store,
-        clock,
-        &caller,
-        ConsumeAuthorizationCode {
+    // Spending the code, claiming its artifact and storing its token commit
+    // together: a failure before the commit leaves the code usable.
+    let now = relay_now(clock)?;
+    let mut transaction = store.begin().await?;
+    let result: OAuthResult<_> = async {
+        let transaction = &mut *transaction;
+        let input = ConsumeAuthorizationCode {
             code,
             code_verifier,
             redirect_uri,
-        },
-    )
-    .await?;
-    let iat = relay_now(clock)? / 1_000;
-    let mut transaction = store.begin().await?;
-    let result = login_claims(&mut *transaction, &consumed.request_id).await;
-    let (par, account, signer, grant, memberships) = settle(transaction, result).await?;
-    // A resource token is for a login only; refused before any artifact is claimed.
-    if resource.is_some() && !matches!(grant, Released::Login) {
-        return Err(invalid_target());
+        };
+        let consumed = match consume_authorization_code(transaction, &caller, input, now).await? {
+            ConsumeOutcome::Released(consumed) => consumed,
+            ConsumeOutcome::Burned => return Ok(None),
+        };
+        let claims = login_claims(transaction, &consumed.request_id).await?;
+        let (par, .., released, _) = &claims;
+        let login = matches!(released, Released::Login);
+        // A resource token is for a login only.
+        if resource.is_some() && !login {
+            return Err(invalid_target());
+        }
+        // A grant's sealed approval is released once, with the token.
+        let artifact = if login {
+            None
+        } else {
+            Some(claim_encrypted_artifact(transaction, &caller, &consumed.artifact_id, now).await?)
+        };
+        let token = match resource {
+            Some(resource) => {
+                insert_refresh_token(transaction, clock, client_id, &par.par_id, resource).await?
+            }
+            None => grant::insert_opaque_token(transaction, clock, client_id, &par.par_id).await?,
+        };
+        Ok(Some((claims, artifact, token)))
     }
-    // A grant's sealed approval is released once, with the token.
-    let authorization_details = match grant {
+    .await;
+    // A burned code is committed before its failure is reported.
+    let Some(((par, account, signer, released, memberships), artifact, token)) =
+        settle(transaction, result).await?
+    else {
+        return Err(RelayErrorCode::CodeInvalid.into());
+    };
+    let iat = now / 1_000;
+    let artifact = match artifact {
+        Some(claimed) => open_artifact(kms, &claimed.ciphertext_ref).await?,
+        None => String::new(),
+    };
+    let authorization_details = match released {
         Released::Login => None,
-        Released::Grant(permission_request) => {
-            let claimed =
-                claim_encrypted_artifact(store, clock, kms, &caller, &consumed.artifact_id).await?;
-            Some(vec![grant::grant_detail(
-                &par.par_id,
-                &permission_request,
-                &claimed.artifact,
-            )?])
-        }
-        Released::Operation => {
-            let claimed =
-                claim_encrypted_artifact(store, clock, kms, &caller, &consumed.artifact_id).await?;
-            Some(vec![operation::operation_detail(&claimed.artifact)?])
-        }
-        Released::Transaction => {
-            let claimed =
-                claim_encrypted_artifact(store, clock, kms, &caller, &consumed.artifact_id).await?;
-            Some(vec![transaction::transaction_detail(&claimed.artifact)?])
-        }
+        Released::Grant(permission_request) => Some(vec![grant::grant_detail(
+            &par.par_id,
+            &permission_request,
+            &artifact,
+        )?]),
+        Released::Operation => Some(vec![operation::operation_detail(&artifact)?]),
+        Released::Transaction => Some(vec![transaction::transaction_detail(&artifact)?]),
     };
     // RFC 8707 / RFC 9068: a login for a resource server answers a JWT access
     // token it verifies offline, and a refresh token to renew it; anything
     // else keeps the relay's own token.
     let (access_token, expires_in, refresh_token) = match resource {
-        Some(resource) => {
-            let mut transaction = store.begin().await?;
-            let result =
-                insert_refresh_token(&mut *transaction, clock, client_id, &par.par_id, resource)
-                    .await;
-            let refresh = settle(transaction, result).await?;
-            (
-                resource_access_token(configuration, iat, &par, &account, &signer, resource)?,
-                ACCESS_TOKEN_TTL_SECONDS,
-                Some(refresh),
-            )
-        }
-        None => (
-            grant::issue_access_token(store, clock, client_id, &par.par_id).await?,
-            ID_TOKEN_TTL_SECONDS,
-            None,
+        Some(resource) => (
+            resource_access_token(configuration, iat, &par, &account, &signer, resource)?,
+            ACCESS_TOKEN_TTL_SECONDS,
+            Some(token),
         ),
+        None => (token, ID_TOKEN_TTL_SECONDS, None),
     };
     Ok(TokenResponse {
         access_token,

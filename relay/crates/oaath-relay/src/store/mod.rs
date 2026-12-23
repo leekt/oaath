@@ -30,7 +30,7 @@ pub mod postgres;
 use async_trait::async_trait;
 
 use crate::account_import::AccountImportRecord;
-use crate::error::RelayResult;
+use crate::error::{RelayErrorCode, RelayResult};
 use crate::link::{LinkOutcome, LinkRequestRecord};
 use crate::oauth::pending::{PendingGrantRecord, PendingOutcome};
 use crate::oauth::records::{AccessTokenRecord, OAuthClientRecord, ParRecord};
@@ -308,18 +308,18 @@ pub trait RelayStore: Send + Sync {
 
 /// Settles one transition: the body's success commits, its failure rolls back
 /// and the canonical failure is preserved.
-pub async fn settle<Value>(
+pub async fn settle<Value, Failure: From<RelayErrorCode>>(
     transaction: Box<dyn RelayTransaction>,
-    result: RelayResult<Value>,
-) -> RelayResult<Value> {
+    result: Result<Value, Failure>,
+) -> Result<Value, Failure> {
     match result {
         Ok(value) => {
             transaction.commit().await?;
             Ok(value)
         }
-        Err(code) => {
+        Err(failure) => {
             transaction.rollback().await;
-            Err(code)
+            Err(failure)
         }
     }
 }
