@@ -243,7 +243,7 @@ describe.skipIf(!postgresAvailable)("on-demand plans", () => {
   });
 
   describe("execution and lifecycle", () => {
-    async function activePlan(context: ServiceContext, planId: `0x${string}`, grantId: string) {
+    async function insertPlan(context: ServiceContext, planId: `0x${string}`) {
       const terms = createPlanTerms(onDemandDefinition, {
         planId,
         account: ACCOUNT,
@@ -264,6 +264,10 @@ describe.skipIf(!postgresAvailable)("on-demand plans", () => {
           START,
         ],
       );
+    }
+
+    async function activePlan(context: ServiceContext, planId: `0x${string}`, grantId: string) {
+      await insertPlan(context, planId);
       await authorize(context, planId, grantId);
     }
 
@@ -390,6 +394,19 @@ describe.skipIf(!postgresAvailable)("on-demand plans", () => {
         "journal_refused",
       );
       expect(claimed.chain_id).toBe(31337);
+      await context.pool.end();
+    });
+
+    it("expires without a setup diagnostic when approved but never admitted", async () => {
+      const clock = { now: START + 10 };
+      const context = await testContext(await cluster.database(), clock);
+      const planId = `0x${"b1".repeat(32)}` as const;
+      await insertPlan(context, planId);
+      await context.pool.query("UPDATE automation_plans SET status='authorized'");
+      clock.now = START + DAY;
+      await tick(context);
+      const plan = await context.pool.query("SELECT status, diagnostic FROM automation_plans");
+      expect(plan.rows).toEqual([{ status: "expired", diagnostic: null }]);
       await context.pool.end();
     });
 

@@ -45,7 +45,7 @@ plan  draft -> awaiting_consent -> authorized -> active <-> paused
       active|paused -> completed | expired; open plans -> cancelling -> cancelled
       authorized -> active once setup is included and successful (not final)
       authorized|active|paused -> failed when setup fails, reverts or drops
-      authorized -> expired (setup_not_included) at the Grant end
+      authorized -> expired at the Grant end (setup_not_included when it has a setup)
 run   due -> claimed -> prepared -> submitted -> observed -> finalized
       terminal: finalized | failed | skipped
 ```

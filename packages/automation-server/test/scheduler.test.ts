@@ -101,6 +101,17 @@ describe.skipIf(!postgresAvailable)("scheduler", () => {
     await context.pool.end();
   });
 
+  it("reports no missing setup for an expired plan that declares none", async () => {
+    const clock = { now: START - 50 };
+    const context = await testContext(await cluster.database(), clock);
+    await insertPlan(context, "authorized", false);
+    clock.now = (await schedule(context)).endAt;
+    await tick(context);
+    const plan = (await context.pool.query("SELECT status, diagnostic FROM automation_plans")).rows;
+    expect(plan).toEqual([{ status: "expired", diagnostic: null }]);
+    await context.pool.end();
+  });
+
   it("skips every slot past the approved Grant's end", async () => {
     const clock = { now: START + 10 };
     const context = await testContext(await cluster.database(), clock);
