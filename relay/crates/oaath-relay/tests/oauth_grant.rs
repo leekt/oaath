@@ -465,6 +465,17 @@ async fn approved_grant_for(
     root: &Root,
     detail: Value,
 ) -> (String, String, Value, Value, Value) {
+    let (id, client_id, prepared, artifact, code) = approved_code(h, root, detail).await;
+    let tokens = token(h, &client_id, &code).await.ok(200).clone();
+    (id, client_id, prepared, artifact, tokens)
+}
+
+/// A root-approved grant whose code is not exchanged yet.
+async fn approved_code(
+    h: &Harness,
+    root: &Root,
+    detail: Value,
+) -> (String, String, Value, Value, String) {
     let client_id = client(h).await;
     let id = transaction_id(&par(h, &client_id, Some(&json!([detail]))).await);
     let (signer_id, account, cookie) = register_root(h, root).await;
@@ -479,8 +490,31 @@ async fn approved_grant_for(
     .clone();
     let artifact = approval(&prepared, root);
     let code = code_of(&decide_grant(h, &id, &signer_id, &account, &artifact, &cookie).await);
-    let tokens = token(h, &client_id, &code).await.ok(200).clone();
-    (id, client_id, prepared, artifact, tokens)
+    (id, client_id, prepared, artifact, code)
+}
+
+#[tokio::test]
+async fn refuses_a_resource_token_for_a_grant_and_keeps_its_code() {
+    let h = harness();
+    let root = Root::Ecdsa(root_key());
+    let (_, client_id, _, _, code) = approved_code(&h, &root, detail()).await;
+    let refused = h
+        .send(form(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client_id),
+                ("code", &code),
+                ("code_verifier", CODE_VERIFIER),
+                ("redirect_uri", REDIRECT_URI),
+                ("resource", "https://resource.example/mcp"),
+            ],
+        ))
+        .await;
+    assert_eq!(refused.status, 400);
+    assert_eq!(refused.body["error"], json!("invalid_target"));
+    token(&h, &client_id, &code).await.ok(200);
+    assert_eq!(token(&h, &client_id, &code).await.status, 400);
 }
 
 #[tokio::test]

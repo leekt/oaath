@@ -1252,25 +1252,75 @@ async fn releases_exactly_one_token_exchange_across_independent_connections() {
     shutdown(third).await;
 }
 
+/// The token insert fails in the same transaction that spends the code, so the
+/// code survives it, for a login and for a resource server's login.
+#[tokio::test]
+async fn keeps_the_code_usable_when_its_token_cannot_be_stored() {
+    let Some(url) = database() else { return };
+    let fixture = Fixture::create(url).await;
+    let h = fixture.process(TestClock::new()).await;
+    let admin = fixture.pool().await;
+    let run = async |statement: &'static str| {
+        sqlx::raw_sql(statement)
+            .execute(&admin)
+            .await
+            .expect(statement);
+    };
+    run(
+        "CREATE FUNCTION refuse_token() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+    )
+    .await;
+    let (login_client, _, login) = login_code(&h).await;
+    let (resource_client, _, resource) =
+        login_code_for(&h, "orchestra:register", &[("resource", RESOURCE)]).await;
+    let requests = || {
+        [
+            exchange(&login_client, &login),
+            exchange_for_resource(&resource_client, &resource),
+        ]
+    };
+    run(
+        "CREATE TRIGGER refuse_token BEFORE INSERT ON oauth_access_token_v1
+         FOR EACH ROW EXECUTE FUNCTION refuse_token()",
+    )
+    .await;
+    for request in requests() {
+        assert_eq!(h.send(request).await.status, 503);
+    }
+    run("DROP TRIGGER refuse_token ON oauth_access_token_v1").await;
+    for request in requests() {
+        h.send(request).await.ok(200);
+    }
+    // Each code is still released exactly once.
+    for request in requests() {
+        assert_eq!(h.send(request).await.status, 400);
+    }
+    admin.close().await;
+    shutdown(h).await;
+}
+
 const RESOURCE: &str = "https://resource.example/mcp";
+
+fn exchange_for_resource(client_id: &str, code: &str) -> axum::http::Request<axum::body::Body> {
+    oauth_form(
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("client_id", client_id),
+            ("code", code),
+            ("code_verifier", CODE_VERIFIER),
+            ("redirect_uri", REDIRECT_URI),
+            ("resource", RESOURCE),
+        ],
+    )
+}
 
 /// A resource server's login, exchanged for its first refresh token.
 async fn resource_login(h: &Harness) -> (String, String) {
     let (client_id, _, code) =
         login_code_for(h, "orchestra:register", &[("resource", RESOURCE)]).await;
-    let exchanged = h
-        .send(oauth_form(
-            "/oauth/token",
-            &[
-                ("grant_type", "authorization_code"),
-                ("client_id", &client_id),
-                ("code", &code),
-                ("code_verifier", CODE_VERIFIER),
-                ("redirect_uri", REDIRECT_URI),
-                ("resource", RESOURCE),
-            ],
-        ))
-        .await;
+    let exchanged = h.send(exchange_for_resource(&client_id, &code)).await;
     let token = text(exchanged.ok(200), "refresh_token").to_owned();
     (client_id, token)
 }

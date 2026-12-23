@@ -269,16 +269,15 @@ pub fn grant_detail(
 }
 
 /// Stores one opaque access token for the request and answers it.
-pub async fn issue_access_token(
-    store: &dyn RelayStore,
+pub async fn insert_opaque_token(
+    transaction: &mut dyn RelayTransaction,
     clock: &dyn RelayClock,
     client_id: &str,
     request_id: &str,
 ) -> RelayResult<String> {
     let token = random_identifier();
     let now = relay_now(clock)?;
-    let mut transaction = store.begin().await?;
-    let result = transaction
+    let inserted = transaction
         .insert_access_token(&AccessTokenRecord {
             version: OAUTH_ACCESS_TOKEN_RECORD_VERSION,
             token_hash: sha256_base64url(&token),
@@ -288,10 +287,8 @@ pub async fn issue_access_token(
             expires_at: now + ACCESS_TOKEN_TTL_MS,
             revoked_at: None,
         })
-        .await
-        .and_then(|inserted| inserted.then_some(()).ok_or(RelayErrorCode::Internal));
-    settle(transaction, result).await?;
-    Ok(token)
+        .await?;
+    inserted.then_some(token).ok_or(RelayErrorCode::Internal)
 }
 
 fn invalid_token() -> OAuthFailure {
@@ -554,7 +551,7 @@ pub async fn revoke_token(
     let now = relay_now(clock)?;
     let hash = sha256_base64url(token);
     let mut transaction = store.begin().await?;
-    let result = async {
+    let result: RelayResult<()> = async {
         if let Some(record) = transaction.lock_access_token(&hash).await?
             && record.client_id == client_id
         {
