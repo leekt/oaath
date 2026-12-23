@@ -8,7 +8,7 @@
  *          authorized --setup included and successful--> active            (executor)
  *          authorized|active|paused --setup failed, reverted, dropped--> failed (executor)
  *          draft|awaiting_consent --terms end--> expired
- *          authorized --Grant end, setup never included--> expired (setup_not_included)
+ *          authorized --Grant end--> expired (setup_not_included when it has a setup)
  * schedule the terms own every slot window: slot N opens at startAt + N*every and
  *          closes grace later, as the setup's on-chain plan and the Grant policy
  *          were signed. Activation moves no window; it gates admission, so slot N
@@ -469,9 +469,11 @@ export async function tick(context: ServiceContext): Promise<void> {
   await transaction(context.pool, async (client) => {
     // Unapproved plans expire at the terms' end. An authorized plan waits for
     // its setup until the Grant end, then expires: nothing can validate after it.
+    // Only a plan that declares a setup can expire for want of one.
     await client.query(
       `UPDATE automation_plans SET status='expired', revision=revision+1,
-         diagnostic=CASE WHEN status='authorized' THEN 'setup_not_included' ELSE diagnostic END
+         diagnostic=CASE WHEN status='authorized' AND jsonb_array_length(COALESCE(definition->'setup','[]'))>0
+           THEN 'setup_not_included' ELSE diagnostic END
        WHERE status IN ('draft','awaiting_consent','authorized')
          AND LEAST(${TERMS_END}, COALESCE((permission->>'validUntil')::bigint + 1, ${TERMS_END}))<=$1`,
       [now],
