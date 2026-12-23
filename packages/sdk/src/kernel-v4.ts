@@ -213,7 +213,7 @@ export interface KernelV4ExecutionInput {
 }
 
 export interface KernelValidityTimeRange {
-  /** Inclusive lower endpoint, as canonical decimal uint48 seconds. */
+  /** Exclusive EntryPoint 0.9 lower endpoint, as canonical decimal uint48 seconds. */
   readonly validAfter: string;
   /** Inclusive nonzero upper endpoint, strictly greater than validAfter. */
   readonly validUntil: string;

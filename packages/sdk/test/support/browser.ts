@@ -303,6 +303,7 @@ function runtimeCodeHash(address: `0x${string}`): `0x${string}` {
 }
 
 export interface ChainFixtureOptions {
+  readonly blockTimestamp?: () => bigint;
   readonly chainId?: number;
   /** Smart account returned by the synthetic factory; defaults to ACCOUNT. */
   readonly account?: `0x${string}`;
@@ -476,6 +477,8 @@ export function createChainFixture(options: ChainFixtureOptions = {}): ChainFixt
     reads: Object.freeze({
       async read(request: Parameters<OaathChainCapability["reads"]["read"]>[0]): Promise<unknown> {
         if (request.type === "chain_id") return request.chainId;
+        if (request.type === "latest_block_timestamp")
+          return options.blockTimestamp?.() ?? 1_800_000_012n;
         if (request.type === "runtime_code_hash") {
           return runtimeCodeHash(request.address);
         }

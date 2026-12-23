@@ -701,7 +701,11 @@ export function createCetaneChainPorts(
                 false,
               ]),
             );
-            return { number: quantity(value.number), hash: hex(value.hash) };
+            return {
+              number: quantity(value.number),
+              hash: hex(value.hash),
+              ...(value.timestamp === undefined ? {} : { timestamp: quantity(value.timestamp) }),
+            };
           },
           call: async ({ to, data, blockNumber, blockTag }) => ({
             data: hex(
