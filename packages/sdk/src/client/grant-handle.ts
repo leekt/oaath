@@ -1470,7 +1470,7 @@ export function createGrantHandle(
   }
 
   // EntryPoint 0.9 checks (validAfter, validUntil]. Wait before reserving a lane
-  // or obtaining a quote. A failed read or stalled head leaves nothing to resume.
+  // or obtaining a quote. Do not change the signed range or retry a submission.
   async function awaitSessionBlock(
     chain: Readonly<OaathChainCapability>,
     range: Readonly<KernelValidityTimeRange> | null = null,
@@ -1507,7 +1507,16 @@ export function createGrantHandle(
             "no usable session block",
             "session_block_invalid",
           );
-        if (timestamp > after) return;
+        // A quiet chain may produce its next block only when this operation
+        // arrives. Allow for clock skew before relying on the next block's time.
+        const now = BigInt(input.now());
+        if (now > until)
+          return clientFail(
+            "oaath_client_preparation_failed",
+            "session window expired",
+            "session_block_expired",
+          );
+        if (timestamp > after || now >= after + 3n) return;
         if (attempt + 1 < maxPolls) await new Promise((resolve) => setTimeout(resolve, 1000));
       }
       return clientFail(

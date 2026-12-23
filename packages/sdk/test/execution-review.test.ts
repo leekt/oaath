@@ -7,6 +7,7 @@ import {
   CHAIN_ID,
   type ChainFixture,
   createChainFixture,
+  createClock,
   createMemoryStores,
   createRealm,
   permissionInput,
@@ -39,6 +40,35 @@ describe("public Grant execution review", () => {
     expect(chain.sends).toHaveLength(action === "send" ? 1 : 0);
     await realm.oaath.close();
   });
+
+  it.each(["estimate", "send"])(
+    "allows %s on a quiet chain only after the clock margin",
+    async (action) => {
+      const clock = createClock();
+      const head = BigInt(clock.now() - 60);
+      let reads = 0;
+      const chain = createChainFixture({
+        blockTimestamp: () => {
+          expect(chain.quotes).toBe(0);
+          expect(chain.sends).toHaveLength(0);
+          if (++reads === 2) clock.advance(1);
+          return head;
+        },
+      });
+      const realm = createRealm({ clock, chain });
+      const grant = await (await realm.oaath.connect()).requestPermission(permissionInput());
+      clock.advance(2);
+      if (action === "estimate") {
+        await grant.reviewCalls({ ...(sendCallsInput() as object), estimate: true });
+      } else {
+        await grant.sendCalls(sendCallsInput());
+      }
+      expect(reads).toBe(2);
+      expect(chain.quotes).toBe(1);
+      expect(chain.sends).toHaveLength(action === "send" ? 1 : 0);
+      await realm.oaath.close();
+    },
+  );
 
   it.each([-1n, 1_800_001_800n])(
     "rejects an unusable v4 block time %s before quoting",
