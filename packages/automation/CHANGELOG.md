@@ -4,7 +4,7 @@
 
 ### Patch Changes
 
-- 4b804f3: An on-demand plan's `validFor` counts from the start of its authorization, not its creation, so time spent as a draft costs none of it. Its terms carry `validFor` in place of `startAt` and `endAt`; read the end from the plan's `permission.validUntil`. `planEnd` takes scheduled terms only. A draft on-demand plan no longer expires, and a declined authorization clears the plan's `permission`.
+- 4b804f3: An on-demand plan's `validFor` counts from the start of its authorization, not its creation, so time spent as a draft costs none of it. Its terms carry `validFor` in place of `startAt` and `endAt`; read the end from the plan's `permission.validUntil`. `planEnd` takes scheduled terms only. A draft on-demand plan no longer expires, and a declined authorization clears the plan's `permission`. Stored on-demand terms changed shape, so plan terms are now `oaath.automation-plan/v2` and the PostgreSQL schema is `oaath.automation-postgres-schema/v4`: drop and recreate the automation database.
 - fafe13b: A plan's runs page by run id. `runs(id, { after, limit })` takes the previous page's `next` as `after` and returns `{ runs, next }`, oldest `scheduledAt` first, for every kind of run. Before, `after` was a slot number: runs without a slot (setup, cancel, on-demand requests) came back on every page, and an on-demand plan with more than 100 runs could not be read whole. A cursor that names no run of the plan is refused as `page_invalid` (422).
 - Updated dependencies [9e69a6e]
   - @oaath/protocol@0.4.1

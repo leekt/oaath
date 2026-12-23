@@ -8,7 +8,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import pg from "pg";
 
-export const AUTOMATION_SCHEMA_VERSION = "oaath.automation-postgres-schema/v3" as const;
+export const AUTOMATION_SCHEMA_VERSION = "oaath.automation-postgres-schema/v4" as const;
 
 export type Pool = pg.Pool;
 export type Client = pg.PoolClient;
